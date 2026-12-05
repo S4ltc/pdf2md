@@ -34,7 +34,7 @@ Pakete für macOS und Linux liegen ab Version 1.2.0 im Release; bis Version 1.1.
 | `pdf2md-…-linux-x86_64.tar.xz` | Linux x86_64 mit glibc ab 2.35, z. B. Ubuntu 22.04, Debian 12, Fedora 40, Linux Mint 21 oder neuer | rund 195 MB, entpackt rund 610 MB |
 
 „Vorschau“ heißt: Jeder Build auf GitHub startet die Pakete und lässt sie eine erfundene PDF und DOCX umwandeln, das
-Linux-Paket wird zusätzlich in Containern mit Ubuntu 24.04, Debian 12 und Fedora 41 gestartet; das Ergebnis steht je
+Linux-Paket wird zusätzlich in Containern mit Ubuntu 24.04, Debian 12 und der jeweils aktuellen Fedora gestartet; das Ergebnis steht je
 Lauf am Build (siehe [macOS und Linux](#macos-und-linux-vorschau)). Von Hand auf echten Geräten getestet sind sie noch nicht; wer dabei
 helfen möchte, findet Ablauf und Prüfliste in [`docs/testplan-mac-linux.md`](docs/testplan-mac-linux.md).
 
@@ -632,7 +632,7 @@ sprechen, wo das System seine Zertifikate an anderer Stelle hat als der Build-Re
     Referenzschriften der Formelreparatur. Abweichungen stehen vorerst nur als Warnung am Lauf, rot wird der
     Start-Test allein durch Phase 1.
 - **Distributionstest** (Job `distributionen`): Das Linux-Paket wird wie von einem Nutzer entpackt und in Containern
-  mit Ubuntu 24.04, Debian 12 und Fedora 41 gestartet, in drei Stufen: Grundstock (GTK 3, Mesa, NSS usw.), dazu das
+  mit Ubuntu 24.04, Debian 12 und der jeweils aktuellen Fedora (`fedora:latest`) gestartet, in drei Stufen: Grundstock (GTK 3, Mesa, NSS usw.), dazu das
   Paket aus `LIESMICH.txt`, dazu alle Qt-Pakete. Je Stufe stehen der Start-Test (Phase 1) und die mit `ldd`
   gefundenen fehlenden Bibliotheken als Hinweis am Lauf. Nur zur Information, ein Fehlschlag hält kein Release auf.
 - **Paketbericht** (`paket.json`, Hinweis „Paket …“): Größe gepackt und entpackt, größte Dateien, Lizenzen und die

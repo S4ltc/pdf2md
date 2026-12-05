@@ -26,3 +26,9 @@ starttest.json
 paket.json
 aufgeraeumt.json
 CHROMIUM-LIZENZEN.txt
+
+# Vergleichsmaterial und Analysen mit echten Titeln (nur lokal)
+.md pdf2md/
+.md korrigiert/
+analyse/
+HANDOFF.md

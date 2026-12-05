@@ -164,8 +164,8 @@ jobs:
             qt: >-
               libopengl0 libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0
               libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbfile1
-          - distro: fedora-41
-            image: fedora:41
+          - distro: fedora-latest
+            image: fedora:latest
             verwaltung: dnf
             werkzeuge: python3 xorg-x11-server-Xvfb xorg-x11-xauth util-linux tar xz
             grundstock: >-

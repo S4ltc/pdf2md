@@ -791,15 +791,15 @@ class TestDistributionen:
     @pytest.mark.langsam
     def test_fedora_mit_skip_unavailable(self, distributionen, tmp_path):
         """Fedora: Bibliotheken per dnf --skip-unavailable, was fehlt, meldet rpm; die Werkzeuge ohne den Schalter."""
-        matrix = eintrag(distributionen, "fedora-41", qt="libgibtsnicht0")
+        matrix = eintrag(distributionen, "fedora-latest", qt="libgibtsnicht0")
         lauf = job_nachstellen(distributionen, matrix, tmp_path, unbekannt=["libgibtsnicht0"])
         dnf = [a for a in lauf["aufrufe"] if a.startswith("dnf ")]
         assert "--skip-unavailable" not in dnf[0] and dnf[0].endswith(" " + matrix["werkzeuge"])   # Werkzeuge
         assert len(dnf) == 4 and all("--skip-unavailable" in a for a in dnf[1:])
-        assert ("::warning title=Paket fehlt linux fedora-41::libgibtsnicht0 (mit allen Qt-Paketen): nicht "
+        assert ("::warning title=Paket fehlt linux fedora-latest::libgibtsnicht0 (mit allen Qt-Paketen): nicht "
                 "installiert") in lauf["ausgabe"]
         assert set(matrix["qt"].split()) - lauf["installiert"] == {"libgibtsnicht0"}
-        assert stufen_ergebnisse(lauf["ausgabe"], "fedora-41") == [
+        assert stufen_ergebnisse(lauf["ausgabe"], "fedora-latest") == [
             ("Grundstock", "FEHLER"), ("Grundstock + Paket aus LIESMICH", "OK"), ("mit allen Qt-Paketen", "OK")]
 
     def test_ohne_werkzeuge_scheitert_der_job(self, distributionen, tmp_path):
