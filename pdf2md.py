@@ -1562,6 +1562,9 @@ def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict
         if daten and daten.get("autoren"):
             info["autor"] = ", ".join(f"{v} {n}".strip() for v, n in daten["autoren"])
             info["autor_quelle"] = "Crossref (über DOI)"
+        if daten and daten.get("jahr"):     # Copyright-Vermerk nennt oft das Online-Jahr, zitiert wird das Heftjahr
+            d["jahr"] = info["jahr"] = daten["jahr"]
+            info["jahr_quelle"] = "Crossref (über DOI)"
         felder = {"quellenangabe": zitierdaten.artikel(d, stil), "zitierstil": zitierdaten.STILE[stil]}
         if BIBTEX:
             felder["bibtex"] = zitierdaten.bibtex_artikel(d)

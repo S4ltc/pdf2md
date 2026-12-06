@@ -399,6 +399,39 @@ class TestArtikelKopfblock:
     def test_neue_felder_sind_zitierfelder(self):
         assert {"zeitschrift", "jahrgang", "heft", "seitenbereich"} <= set(p.ZITIERFELDER)
 
+    def test_jahr_aus_crossref_statt_copyright(self, netz, monkeypatch):
+        """U4: Der Copyright-Vermerk nennt oft das Online-Jahr (Vorjahr), zitiert wird das Heftjahr aus Crossref."""
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = dict(self.info(), jahr="2018", jahr_quelle="Copyright-/Erscheinungsvermerk im Text")
+        felder, _ = p.zitierangaben(info, f"https://doi.org/{ARTIKEL_DOI}")
+        assert (info["jahr"], info["jahr_quelle"]) == ("2019", "Crossref (über DOI)")
+        assert ", 2019, doi:" in felder["quellenangabe"] and "year = {2019}" in felder["bibtex"]
+
+    def test_buch_behaelt_jahr_aus_dem_text(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = {"titel": "Atlas der Beispiele", "autor": "Petra Sommer", "jahr": "2020",
+                "jahr_quelle": "Copyright-/Erscheinungsvermerk im Text", "kennungen": []}
+        p.zitierangaben(info, f"https://doi.org/{BUCH_DOI}")
+        assert (info["jahr"], info["jahr_quelle"]) == ("2020", "Copyright-/Erscheinungsvermerk im Text")
+
+
+class TestCrossrefJahr:
+    def test_heftjahr_vor_online_jahr(self):
+        """Online Ende Dezember, Heft im Januar: zitiert wird das Heft (journal-issue)."""
+        eintrag = {"issued": {"date-parts": [[2021, 12, 30]]}, "published-online": {"date-parts": [[2021, 12, 30]]},
+                   "journal-issue": {"issue": "1", "published-online": {"date-parts": [[2022, 1]]}}}
+        assert z._jahr(eintrag) == "2022"
+
+    def test_heft_print_vor_heft_online(self):
+        eintrag = {"issued": {"date-parts": [[2016]]},
+                   "journal-issue": {"published-print": {"date-parts": [[2017, 2]]},
+                                     "published-online": {"date-parts": [[2016, 12]]}}}
+        assert z._jahr(eintrag) == "2017"
+
+    def test_ohne_heftangabe_wie_bisher(self):
+        assert z._jahr({"published-print": {"date-parts": [[2019, 4]]}, "issued": {"date-parts": [[2018]]}}) == "2019"
+        assert z._jahr({"journal-issue": {"issue": "3"}, "issued": {"date-parts": [[2020]]}}) == "2020"
+
 
 class TestDoiMitKlammer:
     def test_schliessende_klammer_gehoert_nicht_zur_doi(self):

@@ -83,8 +83,12 @@ def _ort(ort: str | None) -> str | None:
 
 
 def _jahr(eintrag: dict) -> str | None:
-    for feld in ("published-print", "issued", "published-online"):
-        teile = ((eintrag.get(feld) or {}).get("date-parts") or [[None]])[0]
+    """Erscheinungsjahr. Bei Artikeln zuerst das Jahr des Hefts (journal-issue): Online-Vorabfassungen erscheinen oft
+    im Vorjahr ("issued" 2021-12-30, Heft 1/2022), zitiert wird das Heft."""
+    heft = eintrag.get("journal-issue") or {}
+    for quelle, feld in ((heft, "published-print"), (heft, "published-online"), (eintrag, "published-print"),
+                         (eintrag, "issued"), (eintrag, "published-online")):
+        teile = ((quelle.get(feld) or {}).get("date-parts") or [[None]])[0]
         if teile and teile[0]:
             return str(teile[0])
     return None
