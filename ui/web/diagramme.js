@@ -25,6 +25,17 @@
     return e;
   }
 
+  /* Hover-Fläche (WCAG 2.5.8): unsichtbar, mindestens MIN_ZIEL × MIN_ZIEL um die Marke, trägt den Tipp beim
+     Überfahren. Marke und Fläche stehen in einer Gruppe, damit :hover die Marke hervorhebt; die Tastatur (zugang)
+     wählt weiter die Marken selbst. */
+  const MIN_ZIEL = 24;
+  function treffer(gruppe, x, y, b, h, tipp) {
+    // 1 px Reserve: das SVG wird auf die Breite des Kastens skaliert (gemessen Faktor 0,9989 -> 23,97 px)
+    const zb = Math.max(b, MIN_ZIEL + 1), zh = Math.max(h, MIN_ZIEL + 1);
+    return el("rect", { x: x - (zb - b) / 2, y: y - (zh - h) / 2, width: zb, height: zh, class: "treffer",
+      "data-tipp": tipp }, gruppe);
+  }
+
   function text(eltern, x, y, inhalt, attribute) {
     const t = el("text", Object.assign({ x, y }, attribute || {}), eltern);
     t.textContent = inhalt;
@@ -122,7 +133,7 @@
   /* Zugang ohne Maus: ein Tabstopp je Diagramm; Pfeiltasten (Pos1/Ende) wählen den Wert, der Tipp erscheint am
      Element und eine Live-Region liest ihn vor. Dazu eine unsichtbare Liste aller Werte (Lesemodus). */
   function zugang(ziel, beschreibung) {
-    const marken = Array.from(ziel.querySelectorAll("svg [data-tipp]")).filter(m => m.getAttribute("data-tipp"));
+    const marken = Array.from(ziel.querySelectorAll("svg [data-tipp]:not(.treffer)")).filter(m => m.getAttribute("data-tipp"));
     if (!marken.length) return;
     ziel.tabIndex = 0;
     ziel.setAttribute("role", "group");
@@ -207,9 +218,11 @@
     daten.forEach((d, i) => {
       const x = links + platz * i + (platz - b) / 2;
       const h = Math.max(0, oben + innenH - y(d.wert || 0));
-      const f = farbe(d.reihe);
+      const f = farbe(d.reihe), tipp = d.tipp || `${d.label}: ${zahl.format(d.wert)}${o.einheit}`;
+      const g = el("g", {}, svg);
       el("path", { d: saeulenpfad(x, oben + innenH - h, b, Math.max(h, 0.5), 4),
-        class: "marke-" + (f ? f.farbe : "akzent"), "data-tipp": d.tipp || `${d.label}: ${zahl.format(d.wert)}${o.einheit}` }, svg);
+        class: "marke-" + (f ? f.farbe : "akzent"), "data-tipp": tipp }, g);
+      treffer(g, links + platz * i, oben, platz, innenH, tipp);          // ganze Spalte, auch bei kleinem Wert
       if (i % jede === 0) text(svg, x + b / 2, o.hoehe - 4, d.label, { "text-anchor": "middle" });
     });
     tippAnbinden(ziel);
@@ -230,13 +243,15 @@
     daten.forEach((d, i) => {
       const yy = i * o.zeile + 4, h = Math.min(20, o.zeile - 8);
       const label = text(svg, 0, yy + h / 2 + 4, d.label);
+      // gekuerzte Beschriftung: der volle Name steht im Tipp der Zeile
       if (d.label.length * 6.4 > beschriftung - 8) {
         label.textContent = d.label.slice(0, Math.max(4, Math.floor((beschriftung - 8) / 6.4) - 1)) + "…";
-        el("title", {}, label).textContent = d.label;
       }
-      const b = Math.max(1, (d.wert / max) * innen);
+      const b = Math.max(1, (d.wert / max) * innen), tipp = d.tipp || `${d.label}: ${zahl.format(d.wert)}`;
+      const g = el("g", {}, svg);
       el("path", { d: balkenpfad(beschriftung, yy, b, h, 4), class: "marke-" + (d.farbe || o.farbe),
-        "data-tipp": d.tipp || `${d.label}: ${zahl.format(d.wert)}` }, svg);
+        "data-tipp": tipp }, g);
+      treffer(g, 0, yy - (o.zeile - h) / 2, breite, o.zeile, tipp);   // ganze Zeile samt Beschriftung
       text(svg, beschriftung + b + 6, yy + h / 2 + 4, zahl.format(d.wert), { class: "diagramm-wert" });
     });
     tippAnbinden(ziel);
@@ -260,15 +275,19 @@
       text(svg, 0, yy + h / 2 + 4, z.label);
       let x = beschriftung;
       const teile = benutzt.filter(k => z.werte[k.name]);
+      const g = el("g", {}, svg), anteile = [];
       teile.forEach((k, j) => {
         const n = z.werte[k.name], letzte = j === teile.length - 1;
         const b = (n / gesamt) * innen - (letzte ? 0 : 2);
         const anteil = Math.round((n / gesamt) * 100);
         const pfad = letzte ? balkenpfad(x, yy, Math.max(b, 1), h, 4) : `M${x},${yy}h${Math.max(b, 1)}v${h}h${-Math.max(b, 1)}Z`;
-        el("path", { d: pfad, class: "marke-" + k.farbe, "data-tipp": `${z.label} · ${k.name}: ${zahl.format(n)} (${anteil} %)` }, svg);
+        el("path", { d: pfad, class: "marke-" + k.farbe, "data-tipp": `${z.label} · ${k.name}: ${zahl.format(n)} (${anteil} %)` }, g);
         if (b > 44) text(svg, x + 6, yy + h / 2 + 4, `${anteil} %`, { class: TEXT_AUF[k.farbe] || "auf-hell" });
+        anteile.push(`${k.name} ${zahl.format(n)} (${anteil} %)`);
         x += b + (letzte ? 0 : 2);
       });
+      // Teilstuecke koennen 1 px schmal sein: beim Ueberfahren nennt die ganze Zeile alle Teile, die Tastatur jedes einzeln
+      treffer(g, 0, yy - (o.zeile - h) / 2, breite, o.zeile, `${z.label}: ${anteile.join(" · ")}`);
     });
     tippAnbinden(ziel);
     zugang(ziel, o.beschreibung);
@@ -294,7 +313,11 @@
     text(svg, links + innenB / 2, o.hoehe - 2, o.xName, { "text-anchor": "middle" });
     const yl = text(svg, 10, oben + innenH / 2, o.yName, { "text-anchor": "middle" });
     yl.setAttribute("transform", `rotate(-90 10 ${oben + innenH / 2})`);
-    for (const p of punkte) el("circle", { cx: X(p.x), cy: Y(p.y), r: 4, class: "punkt", "data-tipp": p.tipp || "" }, svg);
+    for (const p of punkte) {
+      const g = el("g", {}, svg);
+      el("circle", { cx: X(p.x), cy: Y(p.y), r: 4, class: "punkt", "data-tipp": p.tipp || "" }, g);
+      if (p.tipp) treffer(g, X(p.x), Y(p.y), 0, 0, p.tipp);
+    }
     tippAnbinden(ziel);
     zugang(ziel, o.beschreibung);
   }

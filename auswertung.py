@@ -29,8 +29,22 @@ FORMELTEILE = re.compile(r"(\d+) Formelteile")
 ZAHL_VORN = re.compile(r"\s*(\d+)")
 IM_TEXT = re.compile(r"\((\d+) direkt im Text")
 FORMELZEILE = re.compile(r"\$[^$\n]+\$")                    # wie pdf2md.FORMELSTUECK: eine Zeile mit LaTeX-Formel
-# Tabellentitel am Zeilenanfang ("Tabelle 3.2", "Tab. 4-1", "Table A1"); je Buch zaehlt jede Nummer einmal
-TABELLENTITEL = re.compile(r"^[ \t]*(?:#+[ \t]*)?(?:Tabelle|Tab\.|Table)[ \t]*([A-Z]?\d+(?:[.\-–]\d+)*)", re.MULTILINE)
+# Tabellentitel am Zeilenanfang ("Tabelle 3.2", "Tab. 4-1", "Table A1", fett "**Tabelle 1**."), dazu Ueberschriften:
+# Handbuecher nummerieren je Kapitel neu, deshalb zaehlt jeder Titel (siehe tabellentitel_zaehlen)
+TABELLENTITEL = re.compile(r"^[ \t]*(?:(#+)[ \t]*|(?:#+[ \t]*)?(?:\*\*|__)?[ \t]*(?:Tabelle|Tab\.|Table)[ \t]*"
+                           r"([A-Z]?\d+(?:[.\-–]\d+)*))", re.MULTILINE)
+
+
+def tabellentitel_zaehlen(text: str) -> int:
+    """Verschiedene Tabellen nach ihren Titeln. Dieselbe Nummer wie beim vorigen Titel ohne Ueberschrift dazwischen
+    ist dieselbe Tabelle (Fortsetzung oder auf der Folgeseite wiederholter Titel)."""
+    anzahl, vorige = 0, None
+    for ueberschrift, nummer in TABELLENTITEL.findall(text):
+        if ueberschrift:
+            vorige = None
+        elif nummer != vorige:
+            anzahl, vorige = anzahl + 1, nummer
+    return anzahl
 
 
 def protokoll_lesen(text: str) -> list[dict]:
@@ -152,7 +166,7 @@ def buchkennzahlen(kopf: dict, text: str, aktuelle_textquelle: str | None = None
         "ueberschriften_im_text": _zahl(kopf.get("lesezeichen"), IM_TEXT),
         "spaltenseiten": _zahl(kopf.get("spalten")),
         "formelzeilen": sum(1 for zeile in text.split("\n") if FORMELZEILE.search(zeile)),
-        "tabellentitel": len(set(TABELLENTITEL.findall(text))),
+        "tabellentitel": tabellentitel_zaehlen(text),
         # welche Verfahren gelaufen sind ("PDFium + Formelreparatur + Lesezeichen ..."): aeltere .md haben weniger
         "verfahren": [t.strip() for t in str(kopf.get("textquelle") or "").split("+")[1:]],
         "quellen": {f: quellen_kategorie(kopf.get(f"{f}_quelle")) if kopf.get(f) else "fehlt" for f in FELDER},
@@ -220,13 +234,19 @@ QUALITAET = (
 )
 
 
+# Wert ueber der Hoechstzahl ist kein Anteil: dann zeigt die Oberflaeche diesen Hinweis statt "800 %". Bei Tabellen
+# zaehlt eine Tabelle ueber mehrere Seiten je Seite, das Normdeckblatt zaehlt mit, Titel in der Tabelle fehlen im Nenner.
+UEBER = {"Tabellen als Markdown": "mehr Tabellen als Titel im Text erkannt"}
+
+
 def textqualitaet(buecher: list[dict]) -> list[dict]:
     """Je Punkt: Wert, Hoechstzahl, Bezeichnung des Nenners und aus wie vielen Buechern gezaehlt wurde."""
     punkte = []
     for titel, verfahren, zaehler, nenner, bezeichnung in QUALITAET:
         auswahl = [b for b in buecher if verfahren is None or verfahren in b.get("verfahren", [])]
-        punkte.append({"titel": titel, "wert": sum(zaehler(b) for b in auswahl), "max": sum(nenner(b) for b in auswahl),
-                       "nenner": bezeichnung, "buecher": len(auswahl), "alle": len(buecher)})
+        wert, hoechst = sum(zaehler(b) for b in auswahl), sum(nenner(b) for b in auswahl)
+        punkte.append({"titel": titel, "wert": wert, "max": hoechst, "nenner": bezeichnung, "buecher": len(auswahl),
+                       "alle": len(buecher), "ueber": UEBER.get(titel) if hoechst and wert > hoechst else None})
     return punkte
 
 

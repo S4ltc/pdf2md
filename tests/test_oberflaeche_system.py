@@ -123,3 +123,21 @@ def test_html_enthaelt_die_windows_fassung_app_js_die_anderen():
                  "kuerzelTaste(e)", "systemSetzen(zustand.stand.system)"):
         assert teil in js, teil
     assert "e.ctrlKey && !e.altKey" not in js                           # Kuerzel nur noch ueber kuerzelTaste
+
+
+def test_hover_flaechen_mindestens_24_px():
+    """WCAG 2.5.8: jede Flaeche mit Tipp oder title ist mindestens 24 x 24 px. Gemessen vorher: Punkte 8 x 8, Saeulen
+    ab 3 px hoch, Balken 20 px hoch, Teilstuecke ab 1 px breit, Dateinamen 20 px hoch, Standardmarke 2 x 18 px.
+    Die Groesse selbst misst die Sichtpruefung im Browser; hier nur die Bausteine, die sie sichern."""
+    js = (WEB / "diagramme.js").read_text(encoding="utf-8")
+    assert "const MIN_ZIEL = 24;" in js
+    for diagramm in ("saeulen", "balken", "gestapelt", "streuung"):
+        rumpf = js.split(f"function {diagramm}(", 1)[1].split("\n  }\n", 1)[0]
+        assert "treffer(" in rumpf, diagramm
+    assert ":not(.treffer)" in js                                       # Tastatur waehlt die Marken, nicht die Flaechen
+    css = (WEB / "stil.css").read_text(encoding="utf-8")
+    assert re.search(r"\.name-knopf \{[^}]*min-height: 24px", css)
+    assert re.search(r"\.diagramm \.treffer \{[^}]*fill: transparent", css)
+    app = (WEB / "app.js").read_text(encoding="utf-8")
+    assert "marke.title" not in app                                     # 2 px breit, unter dem Regler nie erreichbar
+    assert "Standard: " in app

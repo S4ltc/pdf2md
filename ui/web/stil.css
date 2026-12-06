@@ -239,7 +239,7 @@ main { overflow: auto; min-height: 0; }
 .liste > li:last-child { border-bottom: 0; }
 .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .name-knopf {
-  display: block; width: 100%; min-width: 0; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
+  display: block; width: 100%; min-width: 0; min-height: 24px; padding: 0; border: 0; background: none; text-align: left; cursor: pointer;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .name-knopf:hover { color: var(--akzent); text-decoration: underline; text-underline-offset: 2px; }
@@ -318,7 +318,8 @@ dd small.max { font-size: 14px; color: var(--text-2); }
 .diagramm .marke-akzent-linie { fill: var(--akzent-linie); }
 .diagramm .marke-gefahr { fill: var(--gefahr); }
 .diagramm .punkt { fill: var(--akzent); stroke: var(--flaeche); stroke-width: 1.5; }
-.diagramm [data-tipp]:hover { opacity: .8; }
+.diagramm .treffer { fill: transparent; }                            /* Hover-Fläche, mindestens 24 × 24 px */
+.diagramm g:has(> .treffer:hover) > :not(.treffer) { opacity: .8; }
 .diagramm [data-tipp].aktiv { stroke: var(--text); stroke-width: 2; }   /* per Pfeiltaste gewählter Wert */
 .diagramm .leer { padding: var(--r4) 0; }
 .legende { display: flex; flex-wrap: wrap; gap: var(--r1) var(--r4); margin: 0 0 var(--r2); padding: 0; list-style: none; font-size: 12px; color: var(--text-2); }

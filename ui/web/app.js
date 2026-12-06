@@ -790,7 +790,8 @@
       const regler = element("div", "regler");
       regler.style.setProperty("--p", String((e.standard - e.min) / (e.max - e.min)));
       const marke = element("span", "standardmarke");
-      marke.title = "Standard: " + wertText(e, e.standard);
+      // reine Anzeige (2 px, unter dem Regler nie zu ueberfahren): den Wert nennt der Knopf „Standard“ der Zeile
+      marke.setAttribute("aria-hidden", "true");
       eingabe = element("input");
       eingabe.type = "range";
       eingabe.min = e.min;
@@ -995,7 +996,8 @@
       const div = element("div");
       const dd = element("dd", null, zahl.format(p.wert));
       dd.append(element("small", "max", `/ ${zahl.format(p.max)}`));
-      const unter = element("p", "summe-unter", p.max ? `${prozent(p.wert / p.max)} von ${p.nenner}` : `keine ${p.nenner}`);
+      // ueber der Hoechstzahl ist es kein Anteil (z. B. Tabelle je Seite gezaehlt): Hinweis statt "800 %"
+      const unter = element("p", "summe-unter", p.ueber || (p.max ? `${prozent(p.wert / p.max)} von ${p.nenner}` : `keine ${p.nenner}`));
       if (p.buecher < p.alle) unter.textContent += ` · aus ${zahl.format(p.buecher)} von ${zahl.format(p.alle)} Büchern`;
       div.append(element("dt", null, p.titel), dd, unter);
       dl.appendChild(div);

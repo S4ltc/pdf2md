@@ -155,6 +155,29 @@ def test_buchkennzahlen_nenner_aus_dem_text():
     assert k["verfahren"] == ["Formelreparatur", "Lesezeichen", "Tabellen"]
 
 
+def test_tabellentitel_fett_und_je_kapitel_neu_nummeriert():
+    """Handbuch mit fetten Titeln ("**Tabelle 1**.") und Nummern je Kapitel: vorher 1 Titel gezaehlt (jede Nummer
+    nur einmal, fett gar nicht), 3 Markdown-Tabellen ergaben 300 %."""
+    text = ("# 1 Werkstoffe\n**Tabelle 1**. Kennwerte\n| a | b |\n**Tabelle 2**. Dichten\n| a | b |\n"
+            "# 2 Verbindungen\n**Tabelle 1**. Schrauben\n| a | b |\n"
+            "Tabelle 1 Schrauben (Fortsetzung)\n| a | b |\n"            # Fortsetzung auf der naechsten Seite
+            "**Tabelle 1**. Schrauben\n| a | b |\n")                    # Titel auf der Folgeseite wiederholt
+    k = A.buchkennzahlen(dict(KOPF, textquelle="PDFium + Tabellen"), text)
+    assert k["tabellentitel"] == 3
+
+
+def test_textqualitaet_ueber_der_hoechstzahl_ist_kein_anteil():
+    """Normen: Deckblatt als Tabelle, Tabelle je Seite einzeln, Titel in der Tabelle -> mehr Tabellen als Titel.
+    Dann gibt es keinen Prozentwert (vorher "800 %"), sondern einen Hinweis."""
+    norm = {"seiten": 10, "formelzeichen": 0, "fragezeichen": 0, "unsicher": 0, "formelzeilen": 0, "tabellen": 8,
+            "tabellentitel": 1, "ueberschriften": 0, "ueberschriften_im_text": 0, "spaltenseiten": 0, "gedruckt": 0,
+            "nur_pdf": 0, "aktuell": True, "verfahren": ["Tabellen"]}
+    punkte = {p["titel"]: p for p in A.textqualitaet([norm])}
+    assert punkte["Tabellen als Markdown"]["ueber"] == "mehr Tabellen als Titel im Text erkannt"
+    assert punkte["Bücher mit aktuellem Verfahren"]["ueber"] is None
+    assert A.textqualitaet([dict(norm, tabellen=1)])[3]["ueber"] is None
+
+
 def test_textqualitaet_wert_und_hoechstzahl_nur_ueber_buecher_mit_verfahren():
     neu = {"seiten": 100, "formelzeichen": 90, "fragezeichen": 10, "unsicher": 3, "formelzeilen": 40, "tabellen": 5,
            "tabellentitel": 6, "ueberschriften": 20, "ueberschriften_im_text": 18, "spaltenseiten": 4, "gedruckt": 98,
