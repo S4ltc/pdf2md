@@ -20,6 +20,14 @@ CROSSREF = {
         "author": [{"given": "Hans-Jürgen", "family": "Muster"}, {"given": "Eva", "family": "Beispiel"}],
         "page": "33-48", "container-title": ["Atlas der Beispiele"], "DOI": f"{BUCH_DOI}_5"},
 }
+ARTIKEL_DOI = "10.1234/beispiel.2019.04.012"
+CROSSREF[f"https://api.crossref.org/works/{ARTIKEL_DOI}"] = {
+    "type": "journal-article", "title": ["Messung an Beispielnähten"],
+    "author": [{"given": "Anna", "family": "Muster"}, {"given": "Bernd", "family": "Beispiel"},
+               {"given": "Carla", "family": "Probe"}],
+    "editor": [{"given": "Rita", "family": "Redaktion"}],        # Crossref nennt bei Artikeln manchmal den Editor
+    "container-title": ["Zeitschrift für Beispielkunde"], "volume": "127", "issue": "4", "page": "489-500",
+    "publisher": "Beispielverlag", "published-print": {"date-parts": [[2019, 4]]}, "DOI": ARTIKEL_DOI}
 DNB = """<searchRetrieveResponse xmlns="http://www.loc.gov/zing/srw/"><records><record><recordData>
 <record xmlns="http://www.loc.gov/MARC21/slim">
  <datafield tag="245" ind1="1" ind2="0"><subfield code="a">Atlas der Beispiele</subfield></datafield>
@@ -285,8 +293,117 @@ class TestKopfblockStile:
         neu, anzahl = z.kapitel_einfuegen(text, buch, "apa")
         assert anzahl == 1 and "<!-- Kapitelquelle (APA 7): Muster, H.-J., & Beispiel, E. (2019). " in neu
 
+    def test_artikel_im_stil(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        monkeypatch.setattr(p, "ZITIERSTIL", "apa")
+        felder, _ = p.zitierangaben({"titel": "Messung an Beispielnähten", "autor": "Anna Muster", "jahr": "2019",
+                                     "kennungen": [ARTIKEL_DOI]}, "Text")
+        assert felder["quellenangabe"] == z.apa_artikel(z.nachschlagen([ARTIKEL_DOI]) | {"jahr": "2019"})
+
     @pytest.mark.parametrize("stil, im_text", [("ieee", "[Nr., S. S]"), ("apa", "(Autor, Jahr, S. S)"),
                                                ("din", "(AUTOR Jahr, S. S)")])
     def test_zitierhinweis_nennt_stil(self, monkeypatch, stil, im_text):
         monkeypatch.setattr(p, "ZITIERSTIL", stil)
         assert im_text in p.zitierhinweis() and z.STILE[stil] in p.zitierhinweis()
+
+
+# ---------------------------------------------------------------- Zeitschriftenartikel (Crossref type journal-article)
+ARTIKEL = {"titel": "Messung an Beispielnähten",
+           "autoren": [("Anna", "Muster"), ("Bernd", "Beispiel"), ("Carla", "Probe")],
+           "zeitschrift": "Zeitschrift für Beispielkunde", "jahrgang": "127", "heft": "4", "seiten": "489-500",
+           "verlag": "Beispielverlag", "jahr": "2019", "doi": ARTIKEL_DOI, "typ": "journal-article"}
+
+
+class TestArtikel:
+    def test_crossref_liefert_zeitschrift_jahrgang_heft_seiten(self, netz):
+        d = z.nachschlagen([ARTIKEL_DOI])
+        assert (d["zeitschrift"], d["jahrgang"], d["heft"], d["seiten"]) == (
+            "Zeitschrift für Beispielkunde", "127", "4", "489-500")
+        assert z.ist_artikel(d)
+
+    def test_buch_ist_kein_artikel(self, netz):
+        d = z.nachschlagen([BUCH_DOI])
+        assert not z.ist_artikel(d) and not d.get("zeitschrift")
+
+    def test_ieee(self):
+        assert z.ieee_artikel(ARTIKEL) == (
+            "A. Muster, B. Beispiel und C. Probe, „Messung an Beispielnähten“, *Zeitschrift für Beispielkunde*, "
+            f"Bd. 127, Nr. 4, S. 489–500, 2019, doi: {ARTIKEL_DOI}.")
+
+    def test_ieee_ohne_heft_und_seiten(self):
+        d = dict(ARTIKEL, heft=None, seiten=None, doi=None)
+        assert z.ieee_artikel(d) == ("A. Muster, B. Beispiel und C. Probe, „Messung an Beispielnähten“, "
+                                     "*Zeitschrift für Beispielkunde*, Bd. 127, 2019.")
+
+    def test_apa(self):
+        assert z.apa_artikel(ARTIKEL) == (
+            "Muster, A., Beispiel, B., & Probe, C. (2019). Messung an Beispielnähten. *Zeitschrift für "
+            f"Beispielkunde*, *127*(4), 489–500. https://doi.org/{ARTIKEL_DOI}")
+
+    def test_din(self):
+        assert z.din_artikel(ARTIKEL) == (
+            "MUSTER, Anna, Bernd BEISPIEL und Carla PROBE, 2019. Messung an Beispielnähten. *Zeitschrift für "
+            f"Beispielkunde*. Bd. 127, Nr. 4, S. 489–500. DOI: {ARTIKEL_DOI}")
+
+    @pytest.mark.parametrize("stil", ["ieee", "apa", "din", "xyz"])
+    def test_stilwahl(self, stil):
+        erwartet = {"apa": z.apa_artikel, "din": z.din_artikel}.get(stil, z.ieee_artikel)(ARTIKEL)
+        assert z.artikel(ARTIKEL, stil) == erwartet
+
+    def test_bibtex(self):
+        assert z.bibtex_artikel(ARTIKEL) == (
+            "@article{muster2019messung, author = {Muster, Anna and Beispiel, Bernd and Probe, Carla}, "
+            "title = {{Messung an Beispielnähten}}, journal = {Zeitschrift für Beispielkunde}, volume = {127}, "
+            "number = {4}, pages = {489--500}, year = {2019}, publisher = {Beispielverlag}, "
+            f"doi = {{{ARTIKEL_DOI}}}}}")
+
+
+class TestArtikelKopfblock:
+    def info(self):
+        return {"titel": "Messung an Beispielnähten", "autor": "Anna Muster", "autor_quelle": "PDF-Metadaten",
+                "jahr": "2019", "kennungen": []}
+
+    def test_neue_kopffelder_und_quellenangabe(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        felder, _ = p.zitierangaben(self.info(), f"<!-- Seite 489 (PDF 1) -->\nhttps://doi.org/{ARTIKEL_DOI}\n")
+        assert (felder["zeitschrift"], felder["jahrgang"], felder["heft"], felder["seitenbereich"]) == (
+            "Zeitschrift für Beispielkunde", "127", "4", "489–500")
+        assert felder["quellenangabe"] == z.ieee_artikel(dict(ARTIKEL, verlag="Beispielverlag"))
+        assert felder["bibtex"].startswith("@article{muster2019messung, ")
+        assert "herausgeber" not in felder                     # Editor der Zeitschrift ist kein Herausgeber
+
+    def test_volle_autorenliste_aus_crossref(self, netz, monkeypatch):
+        """PDF-Metadaten nennen oft nur den Erstautor (oder eine fremde Person); bei Artikeln gilt Crossref."""
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = self.info()
+        p.zitierangaben(info, f"https://doi.org/{ARTIKEL_DOI}")
+        assert info["autor"] == "Anna Muster, Bernd Beispiel, Carla Probe"
+        assert info["autor_quelle"] == "Crossref (über DOI)"
+
+    def test_buch_behaelt_autor_aus_metadaten(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = {"titel": "Atlas der Beispiele", "autor": "Petra Sommer", "autor_quelle": "PDF-Metadaten",
+                "jahr": "2019", "kennungen": []}
+        felder, _ = p.zitierangaben(info, f"https://doi.org/{BUCH_DOI}")
+        assert (info["autor"], info["autor_quelle"]) == ("Petra Sommer", "PDF-Metadaten")
+        assert "zeitschrift" not in felder and felder["bibtex"].startswith("@book{")
+
+    def test_bibtex_aus_kopf_ist_article(self):
+        werte = {"titel": "Messung an Beispielnähten", "autor": "Anna Muster, Bernd Beispiel", "jahr": "2019",
+                 "zeitschrift": "Zeitschrift für Beispielkunde", "jahrgang": "127", "heft": "4",
+                 "seitenbereich": "489–500", "doi": ARTIKEL_DOI}
+        eintrag = p._bibtex_aus_kopf(werte)
+        assert eintrag.startswith("@article{muster2019messung, author = {Muster, Anna and Beispiel, Bernd}, ")
+        assert "journal = {Zeitschrift für Beispielkunde}" in eintrag and "pages = {489--500}" in eintrag
+
+    def test_neue_felder_sind_zitierfelder(self):
+        assert {"zeitschrift", "jahrgang", "heft", "seitenbereich"} <= set(p.ZITIERFELDER)
+
+
+class TestDoiMitKlammer:
+    def test_schliessende_klammer_gehoert_nicht_zur_doi(self):
+        """„[DOI 10.1234/…]“ in der Fußzeile: mit „]“ antwortet Crossref nicht, der ganze Abgleich fiel aus."""
+        assert p.kennungen_sammeln({"kennungen": []}, "Text [DOI 10.1234/567890] weiter") == ["10.1234/567890"]
+
+    def test_klammerpaar_in_der_doi_bleibt(self):
+        assert p.kennungen_sammeln({"kennungen": []}, "doi 10.1234/abc[2]x.") == ["10.1234/abc[2]x"]

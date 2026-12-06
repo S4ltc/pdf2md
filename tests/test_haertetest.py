@@ -19,14 +19,14 @@ def leere_info():
 class TestPlatzhalter:
     @pytest.mark.parametrize("titel", ["Microsoft Word - Bericht", "Dokument1", "document 3", "Präsentation1",
                                        "Mappe1", "Book1", "Untitled-1", "Unbenannt", "Layout 1", "Bericht.docx",
-                                       '???:*<>|"', " - – "])
+                                       '???:*<>|"', " - – ", "12345 321..325"])
     def test_platzhalter_und_leere_titel_werden_verworfen(self, titel):
         info = leere_info()
         p._titel_setzen(info, titel, "PDF-Metadaten")
         assert info["titel"] is None
 
     @pytest.mark.parametrize("titel", ["Sehr langes Dokument", "Layout von Leiterplatten", "Das Dokument als Quelle",
-                                       "Unbenannte Größen in der Mechanik"])
+                                       "Unbenannte Größen in der Mechanik", "1984"])
     def test_echte_titel_mit_platzhalterwort_bleiben(self, titel):
         info = leere_info()
         p._titel_setzen(info, titel, "PDF-Metadaten")

@@ -184,7 +184,8 @@ KENNUNG_MUSTER = re.compile(r"(?:isbn[\s:]*)?[\d\-\sxX]{10,}|10\.\d{4,9}/\S+", r
 UNBRAUCHBARE_TITEL = re.compile(
     r"^\s*(?:microsoft (?:word|powerpoint|excel)\b.*|(?:untitled|unbenannt)(?:[\s_-]*\d+)?"
     r"|(?:dokument|document|präsentation|presentation|mappe|book|arbeitsmappe|layout|folie|slide)[\s_-]*\d*)\s*$"
-    r"|\.(?:indd|docx?|pptx?|xlsx?|qxd|pdf|tex|pages|rtf|txt)\s*$",
+    r"|\.(?:indd|docx?|pptx?|xlsx?|qxd|pdf|tex|pages|rtf|txt)\s*$"
+    r"|^\s*\d+(?:[\s.\-–]+\d+)+\s*$",      # Satzsystem-Auftrag mit Seitenbereich ("12345 321..325"); "1984" bleibt
     re.IGNORECASE,
 )
 # Vorgaben von Programmen und Bibliotheken statt einer Person (python-docx/openpyxl schreiben sich selbst ein)
@@ -516,6 +517,8 @@ def kennungen_sammeln(info: dict, text: str) -> list[str]:
     kopf = text[:JAHR_SUCHTEXT]
     vorab = " ".join(info["kennungen"])
     dois = [d.rstrip(".,;") for d in DOI_MUSTER.findall(vorab + " " + kopf)]
+    # „[DOI 10.1234/…]“: die schliessende Klammer gehoert nicht dazu (Crossref fand sonst nichts); Klammerpaare bleiben
+    dois = [d[:-1] if d.endswith("]") and d.count("]") > d.count("[") else d for d in dois]
     isbns = ISBN_MUSTER.findall(vorab + " " + kopf)
     rein = []
     for k in dois + isbns:
@@ -1525,13 +1528,15 @@ def _verfahrensfelder(kopf: dict, s: dict | None) -> None:
 
 
 ZITIERFELDER = ("quellenangabe", "zitierstil", "bibtex", "verlag", "ort", "auflage", "herausgeber", "isbn", "doi", "zitierdaten_quelle",
-                "kapitelquellen")
+                "kapitelquellen", "zeitschrift", "jahrgang", "heft", "seitenbereich")
 
 
 def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict, str]:
     """Kopfblock-Felder fuer die Quellenangabe (Stil ZITIERSTIL, dazu BibTeX) und der Text, bei Sammelwerken mit der
     Quellenangabe jedes Kapitels (zitierdaten.py). Online wird nur DOI/ISBN abgefragt (ONLINE_ABGLEICH); ohne Netz entsteht die Angabe aus
-    Titel, Autor und Jahr. info braucht titel, autor, jahr (und kennungen fuer kennungen_sammeln)."""
+    Titel, Autor und Jahr. info braucht titel, autor, jahr (und kennungen fuer kennungen_sammeln).
+    Bei Zeitschriftenartikeln setzt es info["autor"] auf die vollstaendige Autorenliste von Crossref (PDF-Metadaten
+    nennen oft nur den Erstautor oder eine fremde Person, Analyse Punkt 5)."""
     if zitierdaten is None:
         return {}, text
     stil = zitierstil()
@@ -1553,13 +1558,25 @@ def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict
         d["autoren"] = zitierdaten.personen_aus_text(info.get("autor"))
     if not d["titel"]:
         return {}, text
-    felder = {"quellenangabe": zitierdaten.buch(d, stil), "zitierstil": zitierdaten.STILE[stil]}
-    if BIBTEX:
-        felder["bibtex"] = zitierdaten.bibtex_buch(d)
+    if zitierdaten.ist_artikel(d):
+        if daten and daten.get("autoren"):
+            info["autor"] = ", ".join(f"{v} {n}".strip() for v, n in daten["autoren"])
+            info["autor_quelle"] = "Crossref (über DOI)"
+        felder = {"quellenangabe": zitierdaten.artikel(d, stil), "zitierstil": zitierdaten.STILE[stil]}
+        if BIBTEX:
+            felder["bibtex"] = zitierdaten.bibtex_artikel(d)
+        for feld, schluessel in (("zeitschrift", "zeitschrift"), ("jahrgang", "jahrgang"), ("heft", "heft"),
+                                 ("seiten", "seitenbereich")):
+            if d.get(feld):
+                felder[schluessel] = d[feld].replace("-", "–") if feld == "seiten" else d[feld]
+    else:
+        felder = {"quellenangabe": zitierdaten.buch(d, stil), "zitierstil": zitierdaten.STILE[stil]}
+        if BIBTEX:
+            felder["bibtex"] = zitierdaten.bibtex_buch(d)
     for feld in ("verlag", "ort", "auflage", "isbn", "doi"):
         if d.get(feld):
             felder[feld] = d[feld]
-    if d.get("herausgeber"):
+    if d.get("herausgeber") and not zitierdaten.ist_artikel(d):    # bei Artikeln ist es der Editor der Zeitschrift
         felder["herausgeber"] = ", ".join(f"{v} {n}".strip() for v, n in d["herausgeber"])
     felder["zitierdaten_quelle"] = (f"{daten['quelle']} (über DOI/ISBN)" if daten
                                     else "nur Titel, Autor und Jahr (ohne Online-Abgleich, Verlag und Ort fehlen)")
@@ -1837,6 +1854,12 @@ def _bibtex_aus_kopf(werte: dict) -> str | None:
                                         "titel": rest, "herausgeber": _text(werte.get("autor")),
                                         "entwurf": bezeichnung.startswith("E ")})
     autoren = zitierdaten.personen_aus_text(_text(werte.get("autor")))
+    if _text(werte.get("zeitschrift")):
+        d = {"titel": titel, "autoren": autoren, "jahr": jahr, "zeitschrift": _text(werte["zeitschrift"]),
+             "jahrgang": _text(werte.get("jahrgang")), "heft": _text(werte.get("heft")),
+             "seiten": _text(werte.get("seitenbereich")), "verlag": _text(werte.get("verlag")),
+             "doi": _text(werte.get("doi"))}
+        return zitierdaten.bibtex_artikel(d)
     herausgeber = zitierdaten.personen_aus_text(_text(werte.get("herausgeber")))
     if herausgeber and {n for _, n in autoren} <= {n for _, n in herausgeber}:
         autoren = []                                   # Sammelwerk: als "Autor" steht ein Herausgeber

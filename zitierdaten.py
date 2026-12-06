@@ -11,6 +11,7 @@ IEEE-Formen (Titel kursiv als Markdown *...*):
   Auflage:     ..., *Titel*, 3. Aufl. Ort: Verlag, Jahr.
   Sammelwerk:  A. Muster et al., Hrsg., *Handbuch*, 12. Aufl. Ort: Verlag, Jahr.
   Kapitel:     A. Autor und B. Autor, „Kapitel“, in *Buch*, 12. Aufl., A. Muster et al., Hrsg. Ort: Verlag, Jahr, S. 1–20.
+  Artikel:     A. Autor und B. Autor, „Titel“, *Zeitschrift*, Bd. 12, Nr. 3, S. 45–67, Jahr, doi: ...
   Norm:        *Sachgebiet – ... – Titelteil*, DIN EN ISO 12345:2023-07, 2023."""
 from __future__ import annotations
 
@@ -97,7 +98,16 @@ def aus_crossref(m: dict) -> dict:
             "verlag": m.get("publisher"), "ort": _ort(m.get("publisher-location")),
             "auflage": str(m["edition-number"]) if m.get("edition-number") else None, "jahr": _jahr(m),
             "isbn": isbn, "doi": m.get("DOI"), "typ": m.get("type"), "seiten": m.get("page"),
-            "buchtitel": _ohne_html((m.get("container-title") or [""])[0]) or None}
+            "buchtitel": _ohne_html((m.get("container-title") or [""])[0]) or None,
+            # Zeitschriftenartikel: container-title ist die Zeitschrift, volume der Jahrgang (Band), issue das Heft
+            "zeitschrift": (_ohne_html((m.get("container-title") or [""])[0]) or None)
+            if m.get("type") == "journal-article" else None,
+            "jahrgang": m.get("volume"), "heft": m.get("issue")}
+
+
+def ist_artikel(d: dict | None) -> bool:
+    """Zeitschriftenartikel (Crossref-Typ journal-article): wird mit Zeitschrift, Band, Heft und Seiten zitiert."""
+    return bool(d and d.get("zeitschrift"))
 
 
 def dnb(isbn: str) -> dict | None:
@@ -242,6 +252,19 @@ def ieee_buch(d: dict) -> str:
     return f"{teil} {hinten}." if hinten else teil
 
 
+def ieee_artikel(d: dict) -> str:
+    """A. Muster und B. Beispiel, „Titel“, *Zeitschrift*, Bd. 12, Nr. 3, S. 45–67, 2019, doi: ..."""
+    teile = [f"„{d['titel']}“", f"*{d['zeitschrift']}*"]
+    if d.get("autoren"):
+        teile.insert(0, personen_ieee(d["autoren"]))
+    teile += [f"Bd. {d['jahrgang']}"] if d.get("jahrgang") else []
+    teile += [f"Nr. {d['heft']}"] if d.get("heft") else []
+    teile += [f"S. {_seiten(d['seiten'])}"] if d.get("seiten") else []
+    teile += [d["jahr"]] if d.get("jahr") else []
+    teile += [f"doi: {d['doi']}"] if d.get("doi") else []
+    return ", ".join(teile) + "."
+
+
 def ieee_kapitel(k: dict, buch: dict) -> str:
     auflage = auflage_ieee(buch.get("auflage"))
     teile = [f"{personen_ieee(k['autoren'])}, „{k['titel']}“, in *{buch['titel']}*"]
@@ -315,6 +338,18 @@ def apa_buch(d: dict) -> str:
     return text + _apa_ende(d.get("verlag"), d.get("doi"))
 
 
+def apa_artikel(d: dict) -> str:
+    """Muster, A., & Beispiel, B. (2019). Titel. *Zeitschrift*, *12*(3), 45–67. https://doi.org/..."""
+    jahr = f"({d.get('jahr') or 'o. J.'})"
+    vorn = f"{personen_apa(d['autoren'])} {jahr}. {d['titel']}." if d.get("autoren") else f"{d['titel']}. {jahr}."
+    quelle = f"*{d['zeitschrift']}*"
+    if d.get("jahrgang"):
+        quelle += f", *{d['jahrgang']}*" + (f"({d['heft']})" if d.get("heft") else "")
+    if d.get("seiten"):
+        quelle += f", {_seiten(d['seiten'])}"
+    return f"{vorn} {quelle}." + (f" https://doi.org/{d['doi']}" if d.get("doi") else "")
+
+
 def apa_kapitel(k: dict, buch: dict) -> str:
     hrsg = f"{_apa_vorn(buch['herausgeber'])} (Hrsg.), " if buch.get("herausgeber") else ""
     text = (f"{personen_apa(k['autoren'])} ({buch.get('jahr') or 'o. J.'}). {k['titel']}. In {hrsg}"
@@ -365,6 +400,19 @@ def din_buch(d: dict) -> str:
     return " ".join(teile)
 
 
+def din_artikel(d: dict) -> str:
+    """MUSTER, Anna und Bernd BEISPIEL, 2019. Titel. *Zeitschrift*. Bd. 12, Nr. 3, S. 45–67. DOI: ..."""
+    jahr = d.get("jahr") or "o. J."
+    teile = ([f"{personen_din(d['autoren'])}, {jahr}.", f"{d['titel']}."] if d.get("autoren")
+             else [f"{d['titel']}, {jahr}."])
+    teile.append(f"*{d['zeitschrift']}*.")
+    angaben = ([f"Bd. {d['jahrgang']}"] if d.get("jahrgang") else []) + ([f"Nr. {d['heft']}"] if d.get("heft") else []) \
+        + ([f"S. {_seiten(d['seiten'])}"] if d.get("seiten") else [])
+    teile += [", ".join(angaben) + "."] if angaben else []
+    teile += [f"DOI: {d['doi']}"] if d.get("doi") else []
+    return " ".join(teile)
+
+
 def din_kapitel(k: dict, buch: dict) -> str:
     hrsg = f"{_din_vorn(buch['herausgeber'])}, Hrsg. " if buch.get("herausgeber") else ""
     teile = [f"{personen_din(k['autoren'])}, {buch.get('jahr') or 'o. J.'}.", f"{k['titel']}.",
@@ -384,6 +432,10 @@ def din_norm(norm: dict) -> str:
 
 def buch(d: dict, stil: str = "ieee") -> str:
     return {"apa": apa_buch, "din": din_buch}.get(stil, ieee_buch)(d)
+
+
+def artikel(d: dict, stil: str = "ieee") -> str:
+    return {"apa": apa_artikel, "din": din_artikel}.get(stil, ieee_artikel)(d)
 
 
 def kapitel(k: dict, b: dict, stil: str = "ieee") -> str:
@@ -434,6 +486,16 @@ def bibtex_buch(d: dict) -> str:
         ("publisher", _bib(d["verlag"]) if d.get("verlag") else None),
         ("address", _bib(d["ort"]) if d.get("ort") else None),
         ("year", d.get("jahr")), ("isbn", d.get("isbn")), ("doi", d.get("doi"))])
+
+
+def bibtex_artikel(d: dict) -> str:
+    return _bib_eintrag("article", bibtex_schluessel(d.get("autoren") or [], d.get("jahr"), d["titel"]), [
+        ("author", _bib_personen(d["autoren"]) if d.get("autoren") else None),
+        ("title", "{" + _bib(d["titel"]) + "}"),
+        ("journal", _bib(d["zeitschrift"])), ("volume", d.get("jahrgang")), ("number", d.get("heft")),
+        ("pages", re.sub(r"\s*[-–]+\s*", "--", d["seiten"]) if d.get("seiten") else None),
+        ("year", d.get("jahr")), ("publisher", _bib(d["verlag"]) if d.get("verlag") else None),
+        ("doi", d.get("doi"))])
 
 
 def bibtex_norm(norm: dict) -> str:
