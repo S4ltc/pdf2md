@@ -18,6 +18,8 @@ class TestKandidaten:
         (["12.3 Aufbau des Prüfstands 197", "Text"], {197}),                # lebende Kolumne mit Zahl hinten
         (["198 12 Bauteile im Überblick", "Text"], {198}),                 # Zahl vorn
         (["DIN EN 34567-2:2019-10", "Text"], set()),                         # Normnummer ist keine Seitenzahl
+        (["Beispielzeitschrift 2022, 15, 123 2 of 17", "Text"], {2, 17}),    # Kopfzeile eines Artikels (MDPI-Form)
+        (["Beispiel-Journal 2021 3 von 9", "Text"], {3, 9}),
     ])
     def test_kandidaten(self, zeilen, erwartet):
         assert sz.kandidaten(zeilen) == erwartet
@@ -81,6 +83,15 @@ class TestSeitenmarker:
         seiten = [f"Text der Seite {i} mit einem vollstaendigen Satz.\n{i - 4}" for i in range(5, 15)]
         text = p.seiten_zu_text(seiten)
         assert "<!-- Seite 1 (PDF 1) -->" in text and "<!-- Seite 10 (PDF 10) -->" in text
+
+    def test_artikel_mit_n_of_m_in_der_kopfzeile(self):
+        """Artikel mit "Zeitschrift Jahr, Band, Artikelnummer N of M" oben auf jeder Seite ausser der ersten: die
+        Artikelnummer (123) und die Gesamtzahl (9) stehen auf jeder Seite gleich und duerfen nicht gewinnen."""
+        seiten = ["Titel des Artikels. Erster Satz der Einleitung."] + [
+            f"Beispielzeitschrift 2022, 15, 123 {i} of 9\nText der Seite {i} mit einem vollstaendigen Satz."
+            for i in range(2, 10)]
+        text = p.seiten_zu_text(seiten)
+        assert all(f"<!-- Seite {i} (PDF {i}) -->" in text for i in range(1, 10)), text[:400]
 
     def test_alle_markerformen_werden_erkannt(self):
         alt = "<!-- Seite 3 -->\nText"

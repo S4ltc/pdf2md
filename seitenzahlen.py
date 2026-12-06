@@ -28,6 +28,8 @@ ZAHL_ALLEIN = re.compile(r"[-–—]?\s*(\d{1,4})\s*[-–—]?")
 SEITE_X = re.compile(r"(?:Seite|S\.|Page)\s*(\d{1,4})(?:\s*(?:von|of|/)\s*\d{1,4})?", re.IGNORECASE)
 ZAHL_VORN = re.compile(r"(\d{1,4})\s{1,6}(?:\d{1,3}\s+)?[^\d\s.,:;/)\-–].{0,90}")   # "584 10 Beziehungen zur ..."
 ZAHL_HINTEN = re.compile(r".{0,90}[^\d\s.,:;/(\-–]\s{1,6}(\d{1,4})")            # "12.3 Aufbau des Prüfstands 197"
+# Artikel (MDPI u.a.): "Zeitschrift 2022, 15, 123 2 of 17" - ohne "Seite/Page" davor, die Zeile endet mit der Gesamtzahl
+N_VON_M = re.compile(r".{0,90}?(?<![\d.,])(\d{1,4})\s+(?:of|von)\s+(\d{1,4})", re.IGNORECASE)
 GUELTIGES_LABEL = re.compile(r"[0-9A-Za-z][0-9A-Za-z.\-–]{0,11}")
 
 
@@ -66,6 +68,9 @@ def kandidaten(zeilen: list[str]) -> set[int]:
             m = muster.fullmatch(z)
             if m:
                 gefunden.add(int(m.group(1)))
+        m = N_VON_M.fullmatch(z)
+        if m and int(m.group(1)) <= int(m.group(2)):
+            gefunden.add(int(m.group(1)))
     return {z for z in gefunden if 0 < z < 5000}
 
 
