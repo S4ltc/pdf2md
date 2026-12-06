@@ -1,5 +1,6 @@
 """Quellenangaben im IEEE-Stil (zitierdaten.py), ohne Netz: Crossref und DNB werden nachgebildet."""
 import json
+import unicodedata
 
 import pytest
 
@@ -413,6 +414,28 @@ class TestArtikelKopfblock:
                 "jahr_quelle": "Copyright-/Erscheinungsvermerk im Text", "kennungen": []}
         p.zitierangaben(info, f"https://doi.org/{BUCH_DOI}")
         assert (info["jahr"], info["jahr_quelle"]) == ("2020", "Copyright-/Erscheinungsvermerk im Text")
+
+
+class TestZerlegteZeichen:
+    """Kataloge liefern Namen teils in NFD ("r" + kombinierender Haken); Kopfblock und Quellenangabe bekommen NFC."""
+    NFD_DOI = "10.1234/nfd.2020.1"
+
+    def test_crossref(self, netz, monkeypatch):
+        nfd = lambda s: unicodedata.normalize("NFD", s)    # noqa: E731
+        monkeypatch.setitem(CROSSREF, f"https://api.crossref.org/works/{self.NFD_DOI}", {
+            "type": "journal-article", "title": [nfd("Łączenie stali")], "DOI": self.NFD_DOI,
+            "author": [{"given": nfd("Łukasz"), "family": nfd("Dvořák")}, {"given": "José", "family": nfd("Núñez")}],
+            "container-title": [nfd("Revista de Soldadura")], "issued": {"date-parts": [[2020]]}})
+        d = z.nachschlagen([self.NFD_DOI])
+        assert d["titel"] == "Łączenie stali" and d["autoren"] == [("Łukasz", "Dvořák"), ("José", "Núñez")]
+        assert "Dvořák" in z.ieee_artikel(d) and "J. Núñez" in z.ieee_artikel(d)
+
+    def test_dnb(self, monkeypatch):
+        satz = DNB.replace("Atlas der Beispiele", unicodedata.normalize("NFD", "Über Schweißnähte")) \
+            .replace("Sommer, Petra", unicodedata.normalize("NFD", "Dvořák, Łukasz"))
+        monkeypatch.setattr(z, "_abrufen", lambda url: satz.encode())
+        d = z.dnb("9783000000013")
+        assert d["titel"] == "Über Schweißnähte" and d["herausgeber"] == [("Łukasz", "Dvořák")]
 
 
 class TestCrossrefJahr:

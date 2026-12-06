@@ -119,6 +119,71 @@ class TestSymbolschriften:
         assert zeichen.verdaechtig("• \uf0b7 Text") and not zeichen.verdaechtig("normaler Text für alle")
 
 
+def ueber(text: str, akzent_vor_basis: dict[int, int]) -> dict[int, tuple]:
+    """Rahmen: Akzent k liegt genau ueber dem Grundbuchstaben b (wie in LaTeX-PDFs mit OT1-Schrift)."""
+    return {k: (b + 0.2, b + 0.8, 8.0, 12.0) for k, b in akzent_vor_basis.items()}
+
+
+class TestGetrennteAkzente:
+    """LaTeX (OT1) und manche Satzprogramme setzen Akzente als eigene Glyphe ueber den Buchstaben: PDFium liefert
+    "Dvoˇrák", "Mu¨ller", "Jose´". Liegt der Akzent auf dem Nachbarbuchstaben, wird er zum kombinierenden Zeichen."""
+
+    @pytest.mark.parametrize("text, akzent, basis, soll", [
+        ("Dvoˇrák", 3, 4, "Dvořák"), ("Mu¨ller", 2, 1, "Müller"), ("Jose´ und", 4, 3, "José und"),
+        ("Lefe`vre", 4, 3, "Lefèvre"), ("Franc¸ois", 5, 4, "François"), ("Gron˜a", 4, 3, "Groña"),
+        ("Kacˇka", 3, 2, "Kačka"), ("Nu´ñez", 2, 1, "Núñez"), ("Anˇ", 2, 1, "Aň")])
+    def test_akzent_ueber_dem_nachbarn(self, text, akzent, basis, soll):
+        seite = Seite(text, schrift="CMR10", rahmen=ueber(text, {akzent: basis}))
+        assert zeichen.verdaechtig(text)
+        assert korrigiert(seite) == soll
+
+    def test_akzent_neben_dem_buchstaben_bleibt(self):
+        """Ein Akzent, der nicht ueber einem Buchstaben steht, ist ein echtes Zeichen (Apostroph-Ersatz, Zitat)."""
+        assert korrigiert(Seite("Rock´n´Roll und a¨b", schrift="Arial")) == "Rock´n´Roll und a¨b"
+
+    def test_formelschrift_bleibt(self):
+        """Mathe-Kursiv (CMMI): x-Dach und x-Strich behandelt der Formelsatz, nicht die Zeichenkorrektur."""
+        text = "xˆ und y˜"
+        seite = Seite(text, schrift="CMMI10", rahmen=ueber(text, {1: 0, 7: 6}))
+        assert korrigiert(seite) == text
+
+    def test_kein_mac_roman_hinweis(self):
+        """"c¸o" sieht aus wie Mac-Roman ("f¸r" = für); liegt die Cedille auf dem c, ist es ein echtes ç. Sonst wuerde die
+        Schrift umkodiert und das "ß" daneben zu "§"."""
+        text = "Franc¸ois, Franc¸aise, garc¸on, lec¸on, Fac¸ade, Groß"
+        rahmen = ueber(text, {i: i - 1 for i, c in enumerate(text) if c == "¸"})
+        seite = Seite(text, schrift="NimbusRomNo9L-Regu", rahmen=rahmen)    # Times aus LaTeX, keine Formelschrift
+        k = zeichen.Korrektur()
+        k.lernen(seite)
+        assert korrigiert(seite, k) == "François, Française, garçon, leçon, Façade, Groß"
+
+    @pytest.mark.parametrize("text, k", [("Muster´sche Kraft", 6), ("von 0˚bei", 5)])
+    def test_zeichen_am_rand_des_nachbarn_bleibt(self, text, k):
+        """Apostroph als Akut ("Muster´sche") oder Gradzeichen als Ring ("0˚bei") ragt nur an den Rand des
+        Buchstabens daneben; ein echter Akzent sitzt mittig darueber (gemessen an zwei Lehrbuechern)."""
+        rahmen = {k: (k + 0.75, k + 1.3, 8.0, 12.0)}            # Mitte 1,025: im linken Rand des Buchstabens k+1
+        assert korrigiert(Seite(text, schrift="Times", rahmen=rahmen)) == text
+
+    def test_strich_ueber_schmalem_kursivbuchstaben(self):
+        """¯ ˜ ˙ ueber f, l, d sitzen in Kursivschrift am Rand; sie gehoeren trotzdem dazu ("f̄", "l̃", "ḋ")."""
+        text = "bei ¯f und ˜l"
+        rahmen = {4: (4.75, 5.3, 8.0, 12.0), 11: (11.75, 12.3, 8.0, 12.0)}
+        assert korrigiert(Seite(text, schrift="Times", rahmen=rahmen)) == "bei f̄ und l̃"
+
+    def test_ogonek_bleibt(self):
+        """Ein Lehrbuch mit falsch kodierter Schrift setzt "α" als "˛" ueber den Nachbarn ("αN" wurde "N̨")."""
+        assert korrigiert(Seite("˛N und", schrift="Times", rahmen=ueber("˛N und", {0: 1}))) == "˛N und"
+
+    def test_ohne_punkt_i(self):
+        """TeX setzt den Akzent auf das punktlose i (\\'{\\i})."""
+        assert korrigiert(Seite("Mart´ınez", schrift="CMR10", rahmen=ueber("Mart´ınez", {4: 5}))) == "Martínez"
+
+    def test_statistik(self):
+        k = zeichen.Korrektur()
+        korrigiert(Seite("Dvoˇrák", schrift="CMR10", rahmen=ueber("Dvoˇrák", {3: 4})), k)
+        assert k.statistik() == {"akzente": 1}
+
+
 MACROMAN_TEXT = ("Die Europ‰ische Norm gilt f¸r St‰hle. Die Pr¸fung muss durchgef¸hrt werden, "
                  "Ñharmonisierte Normì und Schweiﬂnaht ó nur so.")
 

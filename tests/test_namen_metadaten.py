@@ -1,5 +1,7 @@
 """Dateinamen, Metadaten-Erkennung (PDF, DOCX, EPUB, HTML) und Jahr-/Kennungssuche."""
 
+import unicodedata
+
 import pytest
 
 import pdf2md as p
@@ -94,6 +96,23 @@ class TestKennungen:
         assert "978-3-000-00006-9" in kennungen
 
 
+FREMDE_NAMEN = [("Über Schweißnähte", "Jürgen Müller"), ("Łączenie stali", "Łukasz Dvořák"),
+                ("Soldadura – Análisis", "José Núñez"), ("Теория упругости", "Анна Иванова"),
+                ("Θεωρία ελαστικότητας", "Νίκος Παπαδόπουλος")]
+
+
+def pdf_mit_rohen_metadaten(pfad, titel: bytes, autor: bytes):
+    """PDF, in dem /Title und /Author genau diese Bytes als Literal-String enthalten (Platzhalter gleicher Laenge,
+    damit die Querverweistabelle stimmt)."""
+    erzeuge_pdf(pfad, ["Text"], titel="T" * len(titel), autor="A" * len(autor))
+    daten = pfad.read_bytes()
+    for platzhalter, wert in ((b"T" * len(titel), titel), (b"A" * len(autor), autor)):
+        assert daten.count(b"(" + platzhalter + b")") == 1
+        daten = daten.replace(b"(" + platzhalter + b")", b"(" + wert + b")")
+    pfad.write_bytes(daten)
+    return pfad
+
+
 class TestMetadatenLesen:
     def test_pdf(self, tmp_path):
         info = p.metadaten_lesen(erzeuge_buch(tmp_path / "b.pdf", titel="Mein Buch", autor="Anna Beispiel"))
@@ -132,6 +151,42 @@ class TestMetadatenLesen:
                          "<body>x</body></html>", encoding="utf-8")
         info = p.metadaten_lesen(datei)
         assert info["titel"] == "Ein Artikel" and info["autor"] == "Emil Autor"
+
+    def test_fremde_zeichen_bleiben(self, tmp_path):
+        for i, (titel, autor) in enumerate(FREMDE_NAMEN):
+            info = p.metadaten_lesen(erzeuge_pdf(tmp_path / f"b{i}.pdf", ["Text"], titel=titel, autor=autor))
+            assert (info["titel"], info["autor"]) == (titel, autor)
+
+    @pytest.mark.parametrize("titel, autor", FREMDE_NAMEN)
+    def test_utf8_bytes_ohne_kennung(self, tmp_path, titel, autor):
+        """Manche Satzsysteme schreiben /Title und /Author als UTF-8 ohne BOM; pypdf liest das als PDFDocEncoding
+        ("Å†ukasz DvoÅŽÃ¡k") oder liefert Bytes (dann brach metadaten_lesen mit TypeError ab)."""
+        datei = pdf_mit_rohen_metadaten(tmp_path / "b.pdf", titel.encode("utf-8"), autor.encode("utf-8"))
+        info = p.metadaten_lesen(datei)
+        assert (info["titel"], info["autor"]) == (titel, autor)
+
+    def test_latin1_bytes_bleiben(self, tmp_path):
+        """Echte PDFDocEncoding (ein Byte je Zeichen, kein gueltiges UTF-8) wird nicht umgedeutet."""
+        datei = pdf_mit_rohen_metadaten(tmp_path / "b.pdf", "Größenmaße".encode("latin-1"),
+                                        "José Núñez".encode("latin-1"))
+        info = p.metadaten_lesen(datei)
+        assert (info["titel"], info["autor"]) == ("Größenmaße", "José Núñez")
+
+    def test_zerlegte_zeichen_werden_zusammengesetzt(self, tmp_path):
+        """Mac-Programme schreiben "u" + kombinierendes Trema (NFD); Kopfblock und Dateiname bekommen NFC."""
+        titel, autor = FREMDE_NAMEN[0]
+        datei = erzeuge_pdf(tmp_path / "b.pdf", ["Text"], titel=unicodedata.normalize("NFD", titel),
+                            autor=unicodedata.normalize("NFD", autor))
+        info = p.metadaten_lesen(datei)
+        assert (info["titel"], info["autor"]) == (titel, autor)
+
+    def test_zerlegte_zeichen_in_html(self, tmp_path):
+        datei = tmp_path / "h.html"
+        datei.write_text(f'<html><head><title>{unicodedata.normalize("NFD", "Łączenie – Dvořák")}</title>'
+                         f'<meta name="author" content="{unicodedata.normalize("NFD", "José Núñez")}"></head>'
+                         "<body>x</body></html>", encoding="utf-8")
+        info = p.metadaten_lesen(datei)
+        assert (info["titel"], info["autor"]) == ("Łączenie – Dvořák", "José Núñez")
 
     def test_kaputte_office_datei_stoppt_nicht(self, tmp_path):
         datei = tmp_path / "kaputt.docx"

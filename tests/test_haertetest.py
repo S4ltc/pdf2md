@@ -241,3 +241,36 @@ def test_meldung_mit_sonderzeichen_auf_alter_konsole(monkeypatch):
     p.melden("   Formelsatz: 3 unsichere Formeln markiert (⚠[Formel unsicher])")
     p.sys.stdout.flush()
     assert b"Formelsatz" in puffer.getvalue()
+
+
+class TestFremdeZeichenImText:
+    """Punkt 2 der Schwaechenliste: Namen mit fremden Zeichen bleiben im Fliesstext unveraendert (echtes PDFium)."""
+    NAMEN = ["Jürgen Müller", "Łukasz Dvořák", "José Núñez", "François Lefèvre", "Søren Ångström", "İsmail Çelik",
+             "Đorđe Šćepanović", "Ewa Łęcka-Żółć", "Анна Иванова", "Νίκος Παπαδόπουλος"]
+
+    def test_namen_im_text(self, tmp_path):
+        seiten = ["\n".join(f"Nach {n} wird die Naht geprüft." for n in self.NAMEN) + "\n" + FUELLTEXT]
+        text, _, _ = p.umwandeln(erzeuge_pdf(tmp_path / "n.pdf", seiten), 1, None)
+        assert [n for n in self.NAMEN if n not in text] == []
+
+    def test_akzent_als_eigene_glyphe(self, tmp_path):
+        """Wie LaTeX mit OT1-Schrift: der Akzent ist eine eigene Glyphe ueber dem Buchstaben ("Dvoˇrák")."""
+        from fpdf import FPDF
+        from conftest import DEJAVU
+        faelle = [("Dvo", "ˇ", "r", "ák", "Dvořák"), ("M", "¨", "u", "ller", "Müller"), ("Jos", "´", "e", "", "José"),
+                  ("Fran", "¸", "c", "ois", "François")]
+        pdf = FPDF()
+        pdf.add_font("DejaVu", fname=str(DEJAVU))
+        pdf.set_font("DejaVu", size=11)
+        pdf.add_page()
+        for i, (vorne, akzent, basis, hinten, _) in enumerate(faelle):
+            y, x = 20 + 8 * i, 20 + pdf.get_string_width(f"Nach {vorne}")
+            pdf.text(20, y, f"Nach {vorne}")
+            pdf.text(x + (pdf.get_string_width(basis) - pdf.get_string_width(akzent)) / 2, y, akzent)
+            pdf.text(x, y, basis)
+            pdf.text(x + pdf.get_string_width(basis), y, f"{hinten} wird geprüft.")
+        pdf.set_xy(20, 60)
+        pdf.multi_cell(0, 5, FUELLTEXT)
+        pdf.output(str(tmp_path / "a.pdf"))
+        text, _, _ = p.umwandeln(tmp_path / "a.pdf", 1, None)
+        assert [soll for *_, soll in faelle if soll not in text] == []

@@ -50,9 +50,21 @@ def _abrufen(url: str) -> bytes | None:
 def crossref(doi: str) -> dict | None:
     roh = _abrufen("https://api.crossref.org/works/" + urllib.parse.quote(doi, safe="/:;()._-"))
     try:
-        return json.loads(roh)["message"] if roh else None
+        return _nfc(json.loads(roh)["message"]) if roh else None
     except Exception:
         return None
+
+
+def _nfc(wert):
+    """Kataloge liefern Namen teils zerlegt (NFD: "r" + kombinierender Haken, auch als JSON-Escape oder XML-Zeichen-
+    referenz); Kopfblock, Quellenangabe und Dateiname bekommen NFC. Geht durch verschachtelte Listen und dicts."""
+    if isinstance(wert, str):
+        return unicodedata.normalize("NFC", wert)
+    if isinstance(wert, list):
+        return [_nfc(w) for w in wert]
+    if isinstance(wert, dict):
+        return {k: _nfc(w) for k, w in wert.items()}
+    return wert
 
 
 def _personen(eintraege: list | None) -> list[tuple[str, str]]:
@@ -135,7 +147,7 @@ def dnb(isbn: str) -> dict | None:
 
     def unter(feld, code: str) -> str | None:
         e = feld.find(f"{MARC}subfield[@code='{code}']") if feld is not None else None
-        return e.text.strip() if e is not None and e.text else None
+        return _nfc(e.text.strip()) if e is not None and e.text else None
 
     def person(feld) -> tuple[str, str] | None:
         name = unter(feld, "a")

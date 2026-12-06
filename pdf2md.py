@@ -353,8 +353,23 @@ def titel_brauchbar(titel: str | None) -> bool:
     return bool(titel) and bool(re.search(r"[^\W_]", bereinigen(titel)))
 
 
+def _metatext(wert) -> str:
+    """Wert aus dem PDF-Info-Verzeichnis als Text. Manche Satzsysteme schreiben UTF-8 ohne Kennung; pypdf liest das
+    als PDFDocEncoding ("Å†ukasz DvoÅŽÃ¡k" statt "Łukasz Dvořák") oder liefert Bytes. Gueltiges UTF-8 mit
+    Nicht-ASCII-Zeichen ist praktisch nie zufaellig, also gilt dann UTF-8; UTF-16 mit BOM liest pypdf selbst richtig."""
+    if wert is None:
+        return ""
+    roh = bytes(wert) if isinstance(wert, bytes) else getattr(wert, "original_bytes", None)
+    if roh and not roh.startswith((b"\xfe\xff", b"\xff\xfe")) and any(b >= 0x80 for b in roh):
+        try:
+            return roh.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            pass
+    return bytes(wert).decode("latin-1") if isinstance(wert, bytes) else str(wert)
+
+
 def _titel_setzen(info: dict, titel: str, quelle: str) -> None:
-    titel = (titel or "").strip()
+    titel = unicodedata.normalize("NFC", (titel or "").strip())   # NFD ("u" + Trema) von Mac-Programmen zusammensetzen
     if ist_kennung(titel):
         info["kennungen"].append(titel)   # nur eine ISBN/DOI -> zum Nachschlagen aufheben
     elif len(titel) >= 3 and not UNBRAUCHBARE_TITEL.search(titel) and titel_brauchbar(titel):
@@ -362,7 +377,7 @@ def _titel_setzen(info: dict, titel: str, quelle: str) -> None:
 
 
 def _autor_setzen(info: dict, autor: str, quelle: str) -> None:
-    autor = (autor or "").strip()
+    autor = unicodedata.normalize("NFC", (autor or "").strip())
     if autor.lower() not in UNBRAUCHBARE_AUTOREN:
         info["autor"], info["autor_quelle"] = autor, quelle
 
@@ -379,8 +394,8 @@ def _pdf_metadaten(pfad: Path, info: dict) -> None:
         reader.decrypt("")
     info["seiten"] = len(reader.pages)
     meta = reader.metadata or {}
-    _titel_setzen(info, meta.get("/Title"), "PDF-Metadaten")
-    _autor_setzen(info, meta.get("/Author"), "PDF-Metadaten")
+    _titel_setzen(info, _metatext(meta.get("/Title")), "PDF-Metadaten")
+    _autor_setzen(info, _metatext(meta.get("/Author")), "PDF-Metadaten")
     if JAHR_AUS_ERSTELLDATUM:
         _jahr_setzen(info, str(meta.get("/CreationDate") or "").replace("D:", ""),
                      "PDF-Erstellungsdatum (unsicher)")

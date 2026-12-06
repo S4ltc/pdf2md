@@ -17,6 +17,9 @@ treten aber genauso in Buechern auf (Word-PDFs mit Symbol-Schrift, alte Satzsyst
    290.000 und 260.000 Zeichen in zwei Buechern), Formelsatz verdoppelt Kursivglyphen ("𝑁𝑁1,Ed"). Verdacht,
    wenn viele laengere Zeilen oder Formelzeichen doppelt vorkommen; entfernt werden nur ganze Zeilen, die fast
    vollstaendig schon an derselben Position stehen (siehe _doppelt_gedruckt).
+6. Akzente als eigene Glyphe (LaTeX mit OT1-Schrift): "Dvoˇrák", "Mu¨ller", "Franc¸ois". Liegt der freistehende
+   Akzent waagerecht ueber/unter dem Nachbarbuchstaben, wird er kombinierend angehaengt (NFC in pdf2md setzt
+   zusammen); so ein Akzent zaehlt auch nicht als Mac-Roman-Hinweis. Nicht in Mathe-Schriften (x-Dach).
 
 Nur Seiten mit Verdacht (verdaechtig()) werden zeichenweise gelesen, alle anderen bleiben unberuehrt.
 """
@@ -32,7 +35,8 @@ _VERDACHT = re.compile(
     r"[\u0300-\u036f] "                         # Akzent, danach ein (erzeugtes) Leerzeichen
     r"|[ƵǄ-ǌ]"                   # falsch zugeordnete Grossbuchstaben-Akzente
     r"|[\uf020-\uf0ff\uf8e5-\uf8ff]"            # Symbol/Wingdings im privaten Unicodebereich
-    r"|[^\W\d_][‰¸ˆ]|[‰¸ˆ][^\W\d_]")             # Mac-Roman statt Windows-1252
+    r"|[^\W\d_][‰¸ˆ]|[‰¸ˆ][^\W\d_]"              # Mac-Roman statt Windows-1252
+    r"|[^\W\d_][¨´`ˇ˜˚˘˙˝¯]|[¨´`ˇ˜˚˘˙˝¯][^\W\d_]")  # Akzent als eigene Glyphe neben/ueber einem Buchstaben
 
 
 MIN_DOPPELTE_ZEILEN = 3        # so viele laengere Zeilen muessen doppelt vorkommen, damit eine Seite geprueft wird
@@ -97,7 +101,22 @@ MACROMAN_BEWEIS = set("‰¸ˆ")                            # mitten im Wort nie
 UMLAUT_ECHT = set("äöü")                                # in einer falsch gelesenen Schrift unmoeglich (waere Š š Ÿ)
 # In Formelschriften ist "ˆ" ein echter Akzent (x-Dach: "xˆ", "Gˆw"), dort nie umkodieren
 FORMELSCHRIFT = re.compile(r"CM[A-Z]*\d|CMU|MT2|MTSY|MTMI|MTEX|MathTime|esint|Symbol|STIX|Math", re.IGNORECASE)
-MIN_BEWEIS = 5              # so oft muss ein Beweiszeichen mitten in einem Wort stehen ...
+# Akzente als eigene Glyphe (LaTeX mit OT1-Schrift, manche Satzprogramme): PDFium liefert das freistehende Zeichen
+# ("Dvoˇrák", "Mu¨ller", "Jose´"). Liegt es ueber dem Nachbarbuchstaben, wird es zum kombinierenden Akzent.
+GETRENNTE_AKZENTE = {0xA8: "̈", 0xB4: "́", 0x60: "̀", 0x2C7: "̌", 0xB8: "̧",
+                     0x2DC: "̃", 0x2C6: "̂", 0x2DA: "̊", 0x2D8: "̆", 0x2D9: "̇",
+                     0x2DD: "̋", 0xAF: "̄"}
+# Ohne Ogonek (U+02DB): LaTeX-OT1 hat keins, und eine Lehrbuchschrift mit falscher Kodierung setzt "α" als "˛" ueber
+# den Nachbarbuchstaben (gemessen: "αN" wurde "N̨")
+# Akut, Gravis und Ring stehen auch als Apostroph/Gradzeichen ("Muster´sche", "0˚bei") und ragen dann an den Rand des
+# Nachbarn; bei ihnen muss die Mitte im inneren Teil liegen (AKZENT_RAND je Seite frei). Fuer ¯ ˜ ˙ gilt das nicht:
+# ueber schmalen Kursivbuchstaben (f, l, d in Formeln) sitzen sie am Rand (gemessen: "f̄" wurde sonst "¯f").
+AUCH_SATZZEICHEN = {0xB4, 0x60, 0x2DA}
+AKZENT_RAND = 0.2
+PUNKTLOS = {"ı": "i", "ȷ": "j"}                         # TeX setzt Akzente auf das punktlose i/j (\'{\i})
+# Mathe-Schriften: x-Dach, x-Strich behandelt der Formelsatz (anders als FORMELSCHRIFT ohne die Textschrift CMR)
+MATHESCHRIFT = re.compile(r"CMMI|CMSY|CMEX|MTMI|MTSY|MTEX|MathTime|Math|esint|Symbol|STIX|msam|msbm|rsfs", re.I)
+MIN_BEWEIS = 5             # so oft muss ein Beweiszeichen mitten in einem Wort stehen ...
 MIN_WOERTER = 3             # ... und zwar in so vielen verschiedenen Woertern ("f¸r", "Europ‰ische", "m¸ssen")
 
 
@@ -144,10 +163,13 @@ class Korrektur:
         n = tp.count_chars()
         text = "".join(chr(c) if c < 0xD800 or c > 0xDFFF else "?" for c in (raw.FPDFText_GetUnicode(tp, k)
                                                                             for k in range(n)))
+        codes = [ord(z) for z in text]
         for k, z in enumerate(text):
             if z in MACROMAN_BEWEIS:
-                # nur mitten im Wort: Buchstabe davor, Kleinbuchstabe danach ("f¸r"), nicht "xˆ" (x-Dach)
-                if 0 < k < n - 1 and text[k - 1].isalpha() and text[k + 1].islower():
+                # nur mitten im Wort: Buchstabe davor, Kleinbuchstabe danach ("f¸r"), nicht "xˆ" (x-Dach); ein Akzent
+                # ueber dem Nachbarn ("c¸o" in LaTeX = ç) ist kein Hinweis
+                if 0 < k < n - 1 and text[k - 1].isalpha() and text[k + 1].islower() \
+                        and self._akzent_basis(tp, codes, k) is None:
                     a, b = k, k + 1
                     while a > 0 and text[a - 1].isalpha():
                         a -= 1
@@ -196,6 +218,10 @@ class Korrektur:
                 if neu is not None:
                     ersatz[k] = neu
                     self.zaehler["symbole"] += 1
+            elif code in GETRENNTE_AKZENTE and (basis := self._akzent_basis(tp, codes, k)) is not None:
+                grund = ersatz.get(basis, chr(codes[basis]))
+                ersatz[k], ersatz[basis] = "", PUNKTLOS.get(grund, grund) + GETRENNTE_AKZENTE[code]
+                self.zaehler["akzente"] += 1
             elif code >= 0x80 and not 0xD800 <= code <= 0xDFFF and self.beweis:
                 if self.macroman_schrift(self._schrift(tp, k)):
                     neu = _macroman(chr(code))
@@ -266,6 +292,33 @@ class Korrektur:
         if vor == 0x308:
             return chr(basis) in "aouAOU"
         return vor in AKZENT_FALSCH and chr(basis) in VOKALE
+
+    def _akzent_basis(self, tp, codes: list[int], k: int) -> int | None:
+        """Index des Buchstabens (direkt davor oder danach), ueber oder unter dem der freistehende Akzent k liegt:
+        die waagerechte Mitte des Akzents liegt im mittleren Teil des Buchstabens (RAND je Seite frei). None, wenn
+        keiner (echtes Zeichen wie in "Rock´n´Roll"; Apostroph "Muster´sche" und Gradzeichen "0˚bei" ragen nur an
+        den Rand) oder in einer Mathe-Schrift."""
+        if codes[k] not in GETRENNTE_AKZENTE or MATHESCHRIFT.search(self._schrift(tp, k)):
+            return None
+        akzent = self._rahmen(tp, k)
+        if akzent is None:
+            return None
+        mitte = (akzent[0] + akzent[1]) / 2
+        for b in (k + 1, k - 1):
+            if 0 <= b < len(codes) and chr(codes[b]).isalpha():
+                r = self._rahmen(tp, b)
+                rand = AKZENT_RAND * (r[1] - r[0]) if r is not None and codes[k] in AUCH_SATZZEICHEN else 0
+                if r is not None and r[0] + rand < mitte < r[1] - rand:
+                    return b
+        return None
+
+    @staticmethod
+    def _rahmen(tp, k: int) -> tuple[float, float] | None:
+        """Waagerechte Ausdehnung (links, rechts) des Zeichens k."""
+        werte = [ctypes.c_double() for _ in range(4)]
+        if not raw.FPDFText_GetCharBox(tp, k, *werte):
+            return None
+        return werte[0].value, werte[1].value
 
     @staticmethod
     def _eine_glyphe(tp, k: int) -> bool:
