@@ -23,7 +23,7 @@ Synthetische Tests zeigen, dass der Code tut, was gemeint ist. Ob es den Bücher
 3. **Vergleichen**: `python werkzeuge/vergleich.py <alt> <neu> [beispiele_je_datei]`. Jede geänderte Datei einordnen: gewollt besser, gleichwertig oder schlechter.
 4. **Gezielt nachmessen**, je nach Thema auf beiden Ordnern:
    - `werkzeuge/schwaechen.py <ordner>`: verbliebene `�`, verdoppelte Formelzeichen, Tabellen über Seitengrenzen, Kopfzeilenreste, gesperrter Text.
-   - `werkzeuge/seitenpruefung.py <ordner mit PDFs>`: gedruckte Seitenzahlen gegen das Inhaltsverzeichnis.
+   - `werkzeuge/seitenpruefung.py <ordner mit PDFs oder einzelne PDF>`: gedruckte Seitenzahlen gegen das Inhaltsverzeichnis (Ordner ohne PDFs über 150 MB, einzeln genannte immer).
    - `werkzeuge/zitierpruefung.py <ausgabeordner> <ordner mit PDFs>`: Sätze stehen auf der Seite ihres Markers.
 5. **Festhalten**: Zahlen vorher/nachher mit der Anzahl Bücher bzw. Normen im passenden `docs/claude/<thema>.md` eintragen. Beispiele neutral beschreiben; welches Buch dahintersteht, gehört nach `CLAUDE.local.md`.
 

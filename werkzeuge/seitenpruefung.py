@@ -1,7 +1,7 @@
 """Prueft die gedruckten Seitenzahlen (seitenzahlen.py) unabhaengig: Das Inhaltsverzeichnis nennt zu jedem Kapitel die
 gedruckte Seite ("12.3 Getriebe ..... 197"), das Lesezeichen desselben Kapitels zeigt auf die PDF-Seite. Stimmt die
 zugeordnete Zahl dieser PDF-Seite mit dem Inhaltsverzeichnis ueberein, ist die Zuordnung dort richtig.
-Nur lesend.  Aufruf: python werkzeuge/seitenpruefung.py <ordner mit PDFs> [...]"""
+Nur lesend.  Aufruf: python werkzeuge/seitenpruefung.py <ordner mit PDFs oder einzelne PDF> [...]"""
 import concurrent.futures as cf
 import os
 import re
@@ -12,7 +12,40 @@ CODE_DIR = os.environ.get("CODE_DIR", str(Path(__file__).resolve().parent.parent
 sys.path.insert(0, CODE_DIR)
 
 INHALT_ZEILE = re.compile(r"(.{4,}?)(?:\s*(?:\.\s*){2,}|\s*…\s*|\s+)(\d{1,4}|[ivxlcdm]{1,6})\s*$", re.IGNORECASE)
-MAX_GROESSE = 150_000_000
+# Nachschlagewerke zaehlen je Teil ("B 11" oder "B11"); nur wenn die Seiten selbst so gezaehlt sind (mit_praefix),
+# sonst wuerde aus "Anhang B 5" die Seite "B 5"
+INHALT_ZEILE_PRAEFIX = re.compile(r"(.{4,}?)(?:\s*(?:\.\s*){2,}|\s*…\s*|\s+)([A-Z]{1,2} ?\d{1,4}|\d{1,4}|[ivxlcdm]{1,6})\s*$",
+                                  re.IGNORECASE)
+PRAEFIX_SEITE = re.compile(r"[A-Z]{1,2}\d{1,4}")
+# so weit reicht das Inhaltsverzeichnis hoechstens; Nachschlagewerke mit Praefix-Zaehlung bis Seite 58. Bei anderen
+# Buechern machten 60 Seiten einzelne Titel "mehrfach" (Kapitelzeilen im Text) und damit unpruefbar
+INHALT_SEITEN, INHALT_SEITEN_PRAEFIX = 40, 60
+MAX_GROESSE = 150_000_000   # ganze Ordner: grosse PDFs aus; einzeln genannte PDFs werden immer geprueft
+
+
+def vergleichswert(seite: str) -> str:
+    return re.sub(r"\s+", "", seite).lower()
+
+
+def mit_praefix(gedruckt: list[str | None]) -> bool:
+    """Mehr als die Haelfte der zugeordneten Seitenzahlen hat einen Teil-Praefix ("B2", "C17")."""
+    werte = [g for g in gedruckt if g]
+    return bool(werte) and sum(1 for g in werte if PRAEFIX_SEITE.fullmatch(g)) * 2 > len(werte)
+
+
+def inhalt_lesen(zeilen: list[str], praefix: bool) -> tuple[dict, set]:
+    """Inhaltsverzeichnis: normierter Titel -> gedruckte Seite, dazu die Titel, die mehrfach vorkommen."""
+    import pdf2md
+    muster = INHALT_ZEILE_PRAEFIX if praefix else INHALT_ZEILE
+    inhalt, mehrfach = {}, set()
+    for z in zeilen:
+        m = muster.fullmatch(z.strip())
+        if m:
+            schluessel = pdf2md._norm_titel(m.group(1))
+            if schluessel in inhalt:
+                mehrfach.add(schluessel)            # "Literatur" in jedem Kapitel: nicht eindeutig
+            inhalt.setdefault(schluessel, vergleichswert(m.group(2)))
+    return inhalt, mehrfach
 
 
 def pruefen(pfad: str) -> dict:
@@ -35,15 +68,11 @@ def pruefen(pfad: str) -> dict:
     zeilen = [[z.rstrip() for z in (pdf2md.LIZENZVERMERK.sub("", z) for z in s.replace("\r\n", "\n").split("\n"))
                if z.strip()] for s in roh]
     gedruckt, quelle = seitenzahlen.zuordnen(labels, [seitenzahlen.kandidaten(z) for z in zeilen])
-    # Inhaltsverzeichnis: erste 15 % der Seiten (hoechstens 40)
-    inhalt, mehrfach = {}, set()
-    for z in (z for s in zeilen[:min(40, max(6, len(zeilen) * 15 // 100))] for z in s):
-        m = INHALT_ZEILE.fullmatch(z.strip())
-        if m:
-            schluessel = pdf2md._norm_titel(m.group(1))
-            if schluessel in inhalt:
-                mehrfach.add(schluessel)            # "Literatur" in jedem Kapitel: nicht eindeutig
-            inhalt.setdefault(schluessel, m.group(2).lower())
+    # Inhaltsverzeichnis: erste 15 % der Seiten (hoechstens INHALT_SEITEN bzw. INHALT_SEITEN_PRAEFIX)
+    praefix = mit_praefix(gedruckt)
+    grenze = INHALT_SEITEN_PRAEFIX if praefix else INHALT_SEITEN
+    vorn = [z for s in zeilen[:min(grenze, max(6, len(zeilen) * 15 // 100))] for z in s]
+    inhalt, mehrfach = inhalt_lesen(vorn, praefix)
     gleich, anders, beispiele = 0, 0, []
     lesezeichen = pdf2md.lesezeichen_lesen(p)
     zaehler = {}
@@ -58,7 +87,7 @@ def pruefen(pfad: str) -> dict:
             soll = inhalt.get(pdf2md._norm_titel(titel))
             if soll is None or seite < len(zeilen) * 10 // 100:      # Eintraege im Vorspann selbst zaehlen nicht
                 continue
-            ist = (gedruckt[seite] or "").lower()
+            ist = vergleichswert(gedruckt[seite] or "")
             if ist == soll:
                 gleich += 1
             else:
@@ -70,8 +99,8 @@ def pruefen(pfad: str) -> dict:
 
 
 def main():
-    dateien = [f for ordner in sys.argv[1:] for f in sorted(Path(ordner).glob("*.pdf"))
-               if f.stat().st_size <= MAX_GROESSE]
+    dateien = [f for a in map(Path, sys.argv[1:]) for f in ([a] if a.is_file() else sorted(a.glob("*.pdf")))
+               if a.is_file() or f.stat().st_size <= MAX_GROESSE]
     summe = {"seiten": 0, "mit_zahl": 0, "gleich": 0, "anders": 0}
     with cf.ProcessPoolExecutor(max_workers=min(10, os.cpu_count() or 4)) as pool:
         for e in pool.map(pruefen, map(str, dateien)):
