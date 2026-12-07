@@ -20,12 +20,15 @@ treten aber genauso in Buechern auf (Word-PDFs mit Symbol-Schrift, alte Satzsyst
 6. Akzente als eigene Glyphe (LaTeX mit OT1-Schrift): "Dvoˇrák", "Mu¨ller", "Franc¸ois". Liegt der freistehende
    Akzent waagerecht ueber/unter dem Nachbarbuchstaben, wird er kombinierend angehaengt (NFC in pdf2md setzt
    zusammen); so ein Akzent zaehlt auch nicht als Mac-Roman-Hinweis. Nicht in Mathe-Schriften (x-Dach).
+   Ausnahme Trema hinter dem Wort (Woerter in Formeln mit MathTime, "Oberflache ¨"): es kommt auf den Vokal, ueber
+   dem es raeumlich liegt, wenn der zu einem Wort der Textschrift gehoert (_umlaut_im_wort).
 
 Nur Seiten mit Verdacht (verdaechtig()) werden zeichenweise gelesen, alle anderen bleiben unberuehrt.
 """
 
 import ctypes
 import re
+import unicodedata
 from collections import Counter
 
 import pypdfium2.raw as raw
@@ -36,7 +39,8 @@ _VERDACHT = re.compile(
     r"|[ƵǄ-ǌ]"                   # falsch zugeordnete Grossbuchstaben-Akzente
     r"|[\uf020-\uf0ff\uf8e5-\uf8ff]"            # Symbol/Wingdings im privaten Unicodebereich
     r"|[^\W\d_][‰¸ˆ]|[‰¸ˆ][^\W\d_]"              # Mac-Roman statt Windows-1252
-    r"|[^\W\d_][¨´`ˇ˜˚˘˙˝¯]|[¨´`ˇ˜˚˘˙˝¯][^\W\d_]")  # Akzent als eigene Glyphe neben/ueber einem Buchstaben
+    r"|[^\W\d_][¨´`ˇ˜˚˘˙˝¯]|[¨´`ˇ˜˚˘˙˝¯][^\W\d_]"  # Akzent als eigene Glyphe neben/ueber einem Buchstaben
+    r"|[^\W\d_] ¨|¨ [^\W\d_]")                     # Trema hinter dem Wort (Formelsatz mit MathTime: "Fullh ¨ ohe")
 
 
 MIN_DOPPELTE_ZEILEN = 3        # so viele laengere Zeilen muessen doppelt vorkommen, damit eine Seite geprueft wird
@@ -116,7 +120,12 @@ AKZENT_RAND = 0.2
 PUNKTLOS = {"ı": "i", "ȷ": "j"}                         # TeX setzt Akzente auf das punktlose i/j (\'{\i})
 # Mathe-Schriften: x-Dach, x-Strich behandelt der Formelsatz (anders als FORMELSCHRIFT ohne die Textschrift CMR)
 MATHESCHRIFT = re.compile(r"CMMI|CMSY|CMEX|MTMI|MTSY|MTEX|MathTime|Math|esint|Symbol|STIX|msam|msbm|rsfs", re.I)
-MIN_BEWEIS = 5             # so oft muss ein Beweiszeichen mitten in einem Wort stehen ...
+# Trema hinter dem Wort (Formelsatz mit MathTime, siehe _umlaut_im_wort): so weit im Zeichenstrom wird der Vokal darunter
+# gesucht, und so viele Buchstaben muss sein Wort haben (ein einzelner Buchstabe ist eine Variable)
+UMLAUT_FENSTER = 40
+UMLAUT_MIN_WORT = 3
+UMLAUT_BASIS = set("aouAOU")
+MIN_BEWEIS = 5            # so oft muss ein Beweiszeichen mitten in einem Wort stehen ...
 MIN_WOERTER = 3             # ... und zwar in so vielen verschiedenen Woertern ("f¸r", "Europ‰ische", "m¸ssen")
 
 
@@ -222,6 +231,12 @@ class Korrektur:
                 grund = ersatz.get(basis, chr(codes[basis]))
                 ersatz[k], ersatz[basis] = "", PUNKTLOS.get(grund, grund) + GETRENNTE_AKZENTE[code]
                 self.zaehler["akzente"] += 1
+            elif code == 0xA8 and (basis := self._umlaut_im_wort(tp, codes, k)) is not None:
+                # als fertiges "ü" (NFC): im Formelsatz wuerde "u" + Trema sonst zu \ddot{u}
+                ersatz[k], ersatz[basis] = "", unicodedata.normalize("NFC", ersatz.get(basis, chr(codes[basis])) + "̈")
+                for leer in self._leer_um_akzent(tp, codes, k):
+                    ersatz[leer] = ""
+                self.zaehler["akzente"] += 1
             elif code >= 0x80 and not 0xD800 <= code <= 0xDFFF and self.beweis:
                 if self.macroman_schrift(self._schrift(tp, k)):
                     neu = _macroman(chr(code))
@@ -311,6 +326,60 @@ class Korrektur:
                 if r is not None and r[0] + rand < mitte < r[1] - rand:
                     return b
         return None
+
+    def _umlaut_im_wort(self, tp, codes: list[int], k: int) -> int | None:
+        """Index des Vokals (a, o, u), ueber dem das freistehende Trema k raeumlich liegt, wenn es im Zeichenstrom nicht
+        daneben steht. Formelsatz mit MathTime (gemessen an einem Lehrbuch): die Buchstaben eines Wortes im Bruch in
+        Times, das Trema in der Symbolschrift MTSY und erst hinter dem Wort ("Oberflache ¨", "Fullh ¨ ohe ¨").
+        Nur in einem Wort (UMLAUT_MIN_WORT Buchstaben) der Textschrift: ein einzelner Buchstabe ist eine Variable
+        (zweite Ableitung), und in Mathe-Schriften behandelt der Formelsatz den Akzent."""
+        akzent = self._kasten(tp, k)
+        if akzent is None:
+            return None
+        mitte = (akzent[0] + akzent[1]) / 2
+        for j in range(max(0, k - UMLAUT_FENSTER), min(len(codes), k + UMLAUT_FENSTER + 1)):
+            if j == k or chr(codes[j]) not in UMLAUT_BASIS:
+                continue
+            r = self._kasten(tp, j)
+            if r is None or not r[0] < mitte < r[1]:
+                continue
+            hoehe = r[3] - r[2]
+            if hoehe <= 0 or not r[3] - 0.3 * hoehe <= akzent[2] <= r[3] + 0.6 * hoehe:
+                continue                                # nicht knapp ueber dem Buchstaben
+            a = b = j
+            while a > 0 and chr(codes[a - 1]).isalpha():
+                a -= 1
+            while b + 1 < len(codes) and chr(codes[b + 1]).isalpha():
+                b += 1
+            if b - a + 1 >= UMLAUT_MIN_WORT and not MATHESCHRIFT.search(self._schrift(tp, j)):
+                return j
+        return None
+
+    def _leer_um_akzent(self, tp, codes: list[int], k: int) -> list[int]:
+        """Von PDFium erzeugte Leerzeichen um ein weggefallenes Trema ("Fullh ¨ ohe"): weg, wenn die Zeichen links und
+        rechts davon aneinanderstossen oder eine Zeile endet; bei einer echten Luecke ("Fullfaktor ¨ = ") bleibt eins."""
+        leer = [j for j in (k - 1, k + 1) if 0 <= j < len(codes) and codes[j] == 32
+                and raw.FPDFText_IsGenerated(tp, j) == 1]
+        if not leer:
+            return []
+        p = k - 2 if k - 1 in leer else k - 1
+        q = k + 2 if k + 1 in leer else k + 1
+        if not (0 <= p and q < len(codes)) or codes[p] in (10, 13, 32) or codes[q] in (10, 13, 32):
+            return leer
+        links, rechts = self._kasten(tp, p), self._kasten(tp, q)
+        if links is not None and rechts is not None:
+            hoehe = max(links[3] - links[2], rechts[3] - rechts[2])
+            if abs(links[2] - rechts[2]) <= 0.5 * hoehe and rechts[0] - links[1] <= 0.25 * hoehe:
+                return leer                                 # ein Wort: "Füllhöhe"
+        return leer[:-1]
+
+    @staticmethod
+    def _kasten(tp, k: int) -> tuple[float, float, float, float] | None:
+        """Rahmen (links, rechts, unten, oben) des Zeichens k."""
+        werte = [ctypes.c_double() for _ in range(4)]
+        if not raw.FPDFText_GetCharBox(tp, k, *werte):
+            return None
+        return tuple(w.value for w in werte)
 
     @staticmethod
     def _rahmen(tp, k: int) -> tuple[float, float] | None:

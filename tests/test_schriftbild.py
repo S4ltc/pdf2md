@@ -221,6 +221,21 @@ class TestEinsetzen:
         neu, anzahl = sb.einsetzen("Die Oberfläche ist rau.", [h("Oberﬂäche")], normieren=lambda s: s.replace("ﬂ", "fl"))
         assert neu == "Die **Oberfläche** ist rau." and anzahl == 1
 
+    @pytest.mark.parametrize("phrase", ["Beispiel der Korper - Definition. ¨", "Ruckw ¨ arts gerechnet"])
+    def test_umlaut_von_der_zeichenkorrektur(self, phrase):
+        """Die Hervorhebung kommt aus dem Rohtext der Seite ("Korper ¨"), die Zeichenkorrektur hat das Trema im Text
+        auf den Vokal gesetzt ("Körper"); gefunden wird sie trotzdem (gemessen: rund 150 Stellen in zwei Lehrbuechern)."""
+        soll = phrase.replace("Korper", "Körper").replace("Ruckw ¨ arts", "Rückwärts").replace(" ¨", "")
+        text = f"Davor. {soll} Danach."
+        neu, anzahl = sb.einsetzen(text, [h(phrase)])
+        assert neu == f"Davor. **{soll}** Danach." and anzahl == 1
+
+    def test_umlaut_tolerant_nur_wenn_eindeutig(self):
+        """Die Nachsuche ohne Umlaute greift nur, wenn genau nichts passt, und bleibt bei zwei Fundstellen aus."""
+        text = "Das Lager trägt. Das Läger dreht."
+        assert sb.einsetzen(text, [h("Lager ¨")]) == (text, 0)
+        assert sb.einsetzen("Das Lager trägt.", [h("Lager")]) == ("Das **Lager** trägt.", 1)
+
     def test_mehrdeutig_ohne_umgebung_bleibt_aus(self):
         text = "Das Lager trägt. Das Lager dreht."
         assert sb.einsetzen(text, [h("Lager")]) == (text, 0)

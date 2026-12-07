@@ -184,6 +184,58 @@ class TestGetrennteAkzente:
         assert k.statistik() == {"akzente": 1}
 
 
+def formelzeile(text: str, x: dict[int, float], akzente: dict[int, int], erzeugt=()) -> Seite:
+    """Zeile aus einem Formelsatz mit MathTime (gemessen an einem Lehrbuch): Buchstaben in Times, das Trema in der
+    Symbolschrift MTSY. PDFium liefert es nicht neben seinem Buchstaben, sondern hinter dem Wort, mit erzeugten
+    Leerzeichen davor und danach ("Fullh ¨ ohe ¨"). x: linker Rand je Buchstabe, akzente: Trema -> Buchstabe darunter."""
+    rahmen = {k: (links, links + 1, 0.0, 7.0) for k, links in x.items()}
+    rahmen.update({k: (x[b] + 0.2, x[b] + 0.8, 7.5, 8.5) for k, b in akzente.items()})
+    return Seite(text, schrift="Times-Roman", schriften={k: "MTSYN75" for k in akzente}, rahmen=rahmen,
+                 erzeugt=erzeugt)
+
+
+class TestTremaInFormeln:
+    """Trema in der Mathe-Schrift ueber einem Buchstaben der Textschrift, im Zeichenstrom nicht daneben: Woerter in
+    Formeln ("Oberfla¨che" im Bruch). Es gehoert zu dem Buchstaben, ueber dem es raeumlich liegt."""
+
+    def test_bruch_mit_umlauten(self):
+        text = "Fullh ¨ ohe ¨ = 1"
+        #       F    u    l    l    h    o    h    e    =     1
+        x = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 8: 5, 9: 6, 10: 7, 14: 10, 16: 12}
+        seite = formelzeile(text, {k: float(v) for k, v in x.items()}, {6: 1, 12: 8}, erzeugt={5, 7, 11, 13, 15})
+        assert zeichen.verdaechtig(text)
+        assert korrigiert(seite) == "Füllhöhe = 1"
+
+    def test_am_zeilenende(self):
+        text = "Volumen\nOberflache ¨\nin"
+        x = {k: float(k) for k, c in enumerate(text) if c.isalpha()}
+        seite = formelzeile(text, x, {19: 14}, erzeugt={18})
+        assert zeichen.verdaechtig(text)
+        assert korrigiert(seite) == "Volumen\nOberfläche\nin"
+
+    def test_einzelne_variable_bleibt(self):
+        """Ein einzelner Buchstabe ist eine Formelvariable (zweite Ableitung), kein Wort."""
+        text = "a ¨ = 0"
+        seite = formelzeile(text, {0: 0.0, 4: 3.0, 6: 5.0}, {2: 0}, erzeugt={1, 3})
+        assert korrigiert(seite) == text
+
+    def test_buchstabe_in_matheschrift_bleibt(self):
+        """Liegt der Buchstabe selbst in einer Mathe-Schrift (CMMI), behandelt der Formelsatz den Akzent."""
+        text = "uvw ¨"
+        seite = formelzeile(text, {0: 0.0, 1: 1.0, 2: 2.0}, {4: 0}, erzeugt={3})
+        for k in range(3):
+            seite.zeichen[k]["font"] = "CMMI10"
+        assert korrigiert(seite) == text
+
+    def test_nicht_ueber_dem_buchstaben_bleibt(self):
+        """Ein Trema auf Hoehe der Zeile (nicht darueber) ist ein echtes Zeichen."""
+        text = "Oberflache ¨"
+        x = {k: float(k) for k, c in enumerate(text) if c.isalpha()}
+        seite = formelzeile(text, x, {11: 6}, erzeugt={10})
+        seite.zeichen[11]["box"] = (6.2, 6.8, 2.0, 3.0)
+        assert korrigiert(seite) == text
+
+
 MACROMAN_TEXT = ("Die Europ‰ische Norm gilt f¸r St‰hle. Die Pr¸fung muss durchgef¸hrt werden, "
                  "Ñharmonisierte Normì und Schweiﬂnaht ó nur so.")
 

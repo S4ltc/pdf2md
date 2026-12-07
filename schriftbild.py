@@ -10,6 +10,8 @@
    den fertigen Text (einsetzen()), damit Seitenzahlen, Kopfzeilen und Silbentrennung wie bisher arbeiten. Formelschriften
    (kursive Variablen) und einzelne kurze Woerter ("F", "ab") zaehlen nicht; Ueberschriften, Tabellen, Formeln ($...$)
    und Marker bleiben unberuehrt; wo eine Stelle nicht eindeutig wiederzufinden ist, unterbleibt die Hervorhebung.
+   Steht im Rohtext ein freistehendes Trema, das die Zeichenkorrektur im Text auf den Vokal gesetzt hat ("Korper ¨"
+   -> "Körper"), wird ohne Trema nachgesucht (_muster_ohne_trema).
 
 Die Schrift kommt aus dem Textobjekt (FPDFTextObj_GetFont): Name, Gewicht, Flags und Neigungswinkel; gelesen wird
 je Textobjekt einmal, je Zeichen nur Code und Textobjekt."""
@@ -325,6 +327,33 @@ def _muster(phrase: str) -> re.Pattern:
     return re.compile(links + r"\s+".join(re.escape(w) for w in phrase.split()) + rechts)
 
 
+UMLAUT_KLASSE = {"a": "[aä]", "o": "[oö]", "u": "[uü]", "A": "[AÄ]", "O": "[OÖ]", "U": "[UÜ]"}
+
+
+def _muster_ohne_trema(phrase: str) -> re.Pattern | None:
+    """Wie _muster, aber fuer eine Hervorhebung mit freistehendem Trema aus dem Rohtext ("Korper ¨", "Ruckw ¨ arts"):
+    die Zeichenkorrektur (zeichen.py) hat es im Text auf den Vokal gesetzt ("Körper", "Rückwärts"). Das Trema faellt
+    weg, a/o/u passen auch als Umlaut, und wo es als eigenes Wort stand, darf der Zwischenraum fehlen."""
+    if "¨" not in phrase:
+        return None
+    muster, trema_davor = "", False
+    for w in phrase.split():
+        w = w.replace("¨", "")
+        if not w:
+            trema_davor = True          # das Trema stand als eigenes Wort: der Zwischenraum darf fehlen
+            continue
+        if muster:
+            muster += r"\s*" if trema_davor else r"\s+"
+        muster += "".join(UMLAUT_KLASSE.get(c, re.escape(c)) for c in w)
+        trema_davor = False
+    if not muster:
+        return None
+    sauber = " ".join(phrase.replace("¨", " ").split())
+    links = r"(?<![\w*])" if re.match(r"\w", sauber) else r"(?<!\*)"
+    rechts = r"(?![\w*])" if re.search(r"\w$", sauber) else r"(?!\*)"
+    return re.compile(links + muster + rechts)
+
+
 def einsetzen(text: str, eintraege: list[Hervorhebung], normieren=None) -> tuple[str, int]:
     """Setzt die Hervorhebungen in den fertigen Markdown-Text ein: gesucht wird auf der Seite der Hervorhebung (am
     Seitenmarker), bei mehreren Fundstellen entscheidet die Umgebung; bleibt es mehrdeutig, unterbleibt sie.
@@ -348,6 +377,8 @@ def einsetzen(text: str, eintraege: list[Hervorhebung], normieren=None) -> tuple
         treffer = [m for m in muster.finditer(text, a, e) if frei(m)]
         if not treffer:
             treffer = [m for m in muster.finditer(text, max(0, a - RAND), min(len(text), e + RAND)) if frei(m)]
+        if not treffer and (tolerant := _muster_ohne_trema(phrase)) is not None:
+            treffer = [m for m in tolerant.finditer(text, a, e) if frei(m)]
         if len(treffer) > 1:
             v, n = _kompakt(normieren(h.vorher))[-12:], _kompakt(normieren(h.nachher))[:12]
 
