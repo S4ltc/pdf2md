@@ -193,6 +193,7 @@ UNBRAUCHBARE_AUTOREN = {"admin", "administrator", "user", "owner", "unknown", "u
                         "windows-benutzer", "benutzer", "author", "autor", "microsoft office user",
                         "microsoft office-benutzer", "microsoft office benutzer", "python-docx", "python-pptx",
                         "openpyxl", "apache poi", "default", ""}
+BENUTZERKONTO = re.compile(r"\S*_\S*")    # "abc_def": Kontoname des Satzsystems, keine Person (Namen haben kein "_")
 NORMTITEL = re.compile(r"(?:E )?(?:DIN|EN|ISO|IEC|VDI|VDE|DVS)\b\D{0,20}\d")   # Titel beginnt mit einer Normnummer
 JAHR = re.compile(r"(?<!\d)(1[5-9]\d{2}|20\d{2})(?!\d)")
 DOI_MUSTER = re.compile(r"10\.\d{4,9}/[^\s\"<>()]+")
@@ -378,7 +379,7 @@ def _titel_setzen(info: dict, titel: str, quelle: str) -> None:
 
 def _autor_setzen(info: dict, autor: str, quelle: str) -> None:
     autor = unicodedata.normalize("NFC", (autor or "").strip())
-    if autor.lower() not in UNBRAUCHBARE_AUTOREN:
+    if autor.lower() not in UNBRAUCHBARE_AUTOREN and not BENUTZERKONTO.fullmatch(autor):
         info["autor"], info["autor_quelle"] = autor, quelle
 
 
@@ -1543,7 +1544,7 @@ def _verfahrensfelder(kopf: dict, s: dict | None) -> None:
 
 
 ZITIERFELDER = ("quellenangabe", "zitierstil", "bibtex", "verlag", "ort", "auflage", "herausgeber", "isbn", "doi", "zitierdaten_quelle",
-                "kapitelquellen", "zeitschrift", "jahrgang", "heft", "seitenbereich")
+                "kapitelquellen", "zeitschrift", "jahrgang", "heft", "seitenbereich", "artikelnummer")
 
 
 def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict, str]:
@@ -1584,7 +1585,7 @@ def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict
         if BIBTEX:
             felder["bibtex"] = zitierdaten.bibtex_artikel(d)
         for feld, schluessel in (("zeitschrift", "zeitschrift"), ("jahrgang", "jahrgang"), ("heft", "heft"),
-                                 ("seiten", "seitenbereich")):
+                                 ("seiten", "seitenbereich"), ("artikelnummer", "artikelnummer")):
             if d.get(feld):
                 felder[schluessel] = d[feld].replace("-", "–") if feld == "seiten" else d[feld]
     else:
@@ -1596,6 +1597,8 @@ def zitierangaben(info: dict, text: str, norm: dict | None = None) -> tuple[dict
             felder[feld] = d[feld]
     if d.get("herausgeber") and not zitierdaten.ist_artikel(d):    # bei Artikeln ist es der Editor der Zeitschrift
         felder["herausgeber"] = ", ".join(f"{v} {n}".strip() for v, n in d["herausgeber"])
+    if daten and not info.get("kennung"):      # auch wenn kein Feld fehlte und deshalb nicht vorab nachgeschlagen wurde
+        info["kennung"] = daten.get("doi") or daten.get("isbn")
     felder["zitierdaten_quelle"] = (f"{daten['quelle']} (über DOI/ISBN)" if daten
                                     else "nur Titel, Autor und Jahr (ohne Online-Abgleich, Verlag und Ort fehlen)")
     if daten:
@@ -1875,7 +1878,8 @@ def _bibtex_aus_kopf(werte: dict) -> str | None:
     if _text(werte.get("zeitschrift")):
         d = {"titel": titel, "autoren": autoren, "jahr": jahr, "zeitschrift": _text(werte["zeitschrift"]),
              "jahrgang": _text(werte.get("jahrgang")), "heft": _text(werte.get("heft")),
-             "seiten": _text(werte.get("seitenbereich")), "verlag": _text(werte.get("verlag")),
+             "seiten": _text(werte.get("seitenbereich")), "artikelnummer": _text(werte.get("artikelnummer")),
+             "verlag": _text(werte.get("verlag")),
              "doi": _text(werte.get("doi"))}
         return zitierdaten.bibtex_artikel(d)
     herausgeber = zitierdaten.personen_aus_text(_text(werte.get("herausgeber")))

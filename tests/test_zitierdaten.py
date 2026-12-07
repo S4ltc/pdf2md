@@ -463,3 +463,97 @@ class TestDoiMitKlammer:
 
     def test_klammerpaar_in_der_doi_bleibt(self):
         assert p.kennungen_sammeln({"kennungen": []}, "doi 10.1234/abc[2]x.") == ["10.1234/abc[2]x"]
+
+
+# ---------------------------------------------------------------- Bündel F: Kennung, Benutzerkonto, Doppelnennung, Artikelnummer
+ARTIKELNR_DOI = "10.3390/bsp15010261"
+CROSSREF[f"https://api.crossref.org/works/{ARTIKELNR_DOI}"] = {
+    "type": "journal-article", "title": ["Beispielnähte im Vergleich"],
+    "author": [{"given": "Anna", "family": "Muster"}],
+    "container-title": ["Beispielmaterialien"], "volume": "15", "issue": "1", "page": "261",
+    "publisher": "Beispielverlag", "issued": {"date-parts": [[2022, 1]]}, "DOI": ARTIKELNR_DOI}
+
+
+class TestKennungImKopf:
+    def test_gefundene_doi_wird_kennung_auch_ohne_fehlendes_feld(self, netz, monkeypatch):
+        """Titel, Autor und Jahr standen schon fest: die DOI landete nur in doi, kennung blieb leer."""
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = {"titel": "Messung an Beispielnähten", "autor": "Anna Muster", "jahr": "2019", "kennungen": []}
+        p.zitierangaben(info, f"Text doi: {ARTIKEL_DOI}\n")
+        assert info["kennung"] == ARTIKEL_DOI
+
+    def test_vorhandene_kennung_bleibt(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = {"titel": "x", "autor": "Anna Muster", "jahr": "2019", "kennungen": [], "kennung": "978-3-000-00001-3"}
+        p.zitierangaben(info, f"Text doi: {ARTIKEL_DOI}\n")
+        assert info["kennung"] == "978-3-000-00001-3"
+
+
+class TestBenutzerkontoAlsAutor:
+    @pytest.mark.parametrize("autor", ["satz_konto", "max_muster", "Abt_Druck_2"])
+    def test_wird_verworfen(self, autor):
+        info = {"autor": None, "autor_quelle": None}
+        p._autor_setzen(info, autor, "PDF-Metadaten")
+        assert info["autor"] is None
+
+    @pytest.mark.parametrize("autor", ["Anna Beispiel", "Jean-Luc Muster", "Muster"])
+    def test_personen_bleiben(self, autor):
+        info = {"autor": None, "autor_quelle": None}
+        p._autor_setzen(info, autor, "PDF-Metadaten")
+        assert info["autor"] == autor
+
+
+class TestDoppelnennung:
+    def test_crossref_person_doppelt(self):
+        """Crossref nennt eine Kapitelautorin zweimal (gleiche Schreibweise): nur einmal zitieren."""
+        m = {"title": ["Beispielkapitel"], "author": [{"given": "Anna", "family": "Muster"}, {"given": "Eva", "family": "Probe"},
+                                            {"given": "Carl", "family": "Beispiel"}, {"given": "Eva", "family": "Probe"}]}
+        assert z.aus_crossref(m)["autoren"] == [("Anna", "Muster"), ("Eva", "Probe"), ("Carl", "Beispiel")]
+
+    def test_gleicher_nachname_anderer_vorname_bleibt(self):
+        m = {"title": ["x"], "author": [{"given": "Eva", "family": "Probe"}, {"given": "Jan", "family": "Probe"}]}
+        assert len(z.aus_crossref(m)["autoren"]) == 2
+
+
+class TestArtikelnummer:
+    def test_seite_ohne_bereich_am_ende_der_doi_ist_artikelnummer(self, netz):
+        d = z.nachschlagen([ARTIKELNR_DOI])
+        assert d["artikelnummer"] == "261" and not d.get("seiten")
+
+    def test_crossref_feld_article_number(self):
+        d = z.aus_crossref({"type": "journal-article", "title": ["x"], "container-title": ["Z"],
+                            "article-number": "e0123", "page": "1-14", "DOI": "10.1234/x"})
+        assert d["artikelnummer"] == "e0123" and d["seiten"] == "1-14"
+
+    def test_echte_einzelseite_bleibt_seite(self):
+        d = z.aus_crossref({"type": "journal-article", "title": ["x"], "container-title": ["Z"],
+                            "page": "261", "DOI": "10.1234/beispiel.2019.04.012"})
+        assert d["seiten"] == "261" and not d.get("artikelnummer")
+
+    def test_stile_und_bibtex(self, netz):
+        d = z.nachschlagen([ARTIKELNR_DOI])
+        assert "Bd. 15, Nr. 1, Art. Nr. 261, 2022" in z.ieee_artikel(d)
+        assert "*15*(1), Artikel 261." in z.apa_artikel(d)
+        assert "Bd. 15, Nr. 1, Art. Nr. 261." in z.din_artikel(d)
+        eintrag = z.bibtex_artikel(d)
+        assert "eid = {261}" in eintrag and "pages" not in eintrag
+
+    def test_kopfblock_und_bibtex_aus_kopf(self, netz, monkeypatch):
+        monkeypatch.setattr(p, "ONLINE_ABGLEICH", True)
+        info = {"titel": "Beispielnähte im Vergleich", "autor": "Anna Muster", "jahr": "2022",
+                "kennungen": [ARTIKELNR_DOI]}
+        felder, _ = p.zitierangaben(info, "Text")
+        assert felder["artikelnummer"] == "261" and "seitenbereich" not in felder
+        kopf = {"titel": info["titel"], "autor": info["autor"], "jahr": "2022", **felder}
+        assert "eid = {261}" in p._bibtex_aus_kopf(kopf)
+
+
+class TestSchluesselUmschrift:
+    @pytest.mark.parametrize("person, titel, schluessel", [
+        (("Анна", "Иванова"), "Теория упругости", "ivanova2020teoriya"),
+        (("Νίκος", "Παπαδόπουλος"), "Θεωρία ελαστικότητας", "papadopoulos2020theoria"),
+        (("Олена", "Шевченко"), "Зварювання", "shevchenko2020zvaryuvannya"),
+        (("Jörg", "Müßig"), "Über Lager", "muessig2020ueber"),
+    ])
+    def test_kyrillisch_und_griechisch(self, person, titel, schluessel):
+        assert z.bibtex_schluessel([person], "2020", titel) == schluessel

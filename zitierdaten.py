@@ -68,8 +68,10 @@ def _nfc(wert):
 
 
 def _personen(eintraege: list | None) -> list[tuple[str, str]]:
-    return [(p.get("given", "").strip(), p.get("family", "").strip()) for p in (eintraege or [])
-            if p.get("family")]
+    """Vor- und Nachnamen; eine Person, die Crossref in gleicher Schreibweise zweimal nennt, nur einmal."""
+    personen = [(p.get("given", "").strip(), p.get("family", "").strip()) for p in (eintraege or [])
+                if p.get("family")]
+    return list(dict.fromkeys(personen))
 
 
 def _ohne_html(s: str) -> str:
@@ -106,19 +108,32 @@ def _jahr(eintrag: dict) -> str | None:
     return None
 
 
+def _artikelnummer(m: dict) -> str | None:
+    """Artikelnummer statt Seiten (Zeitschriften ohne Seitenzaehlung): Crossref-Feld article-number, oder eine
+    einzelne "Seite", mit der die DOI endet ("42" bei .../xy12010042, so liefern es manche Verlage)."""
+    if m.get("article-number"):
+        return str(m["article-number"])
+    seite, ziffern = str(m.get("page") or ""), re.search(r"\d+$", m.get("DOI") or "")
+    if seite.isdigit() and ziffern and len(ziffern.group()) > len(seite) and ziffern.group().endswith(seite.zfill(4)):
+        return seite
+    return None
+
+
 def aus_crossref(m: dict) -> dict:
     titel = _titel(_ohne_html((m.get("title") or [""])[0]), _ohne_html((m.get("subtitle") or [""])[0]))
     isbn = next((i["value"] for i in m.get("isbn-type") or [] if i.get("type") == "print"), None) \
         or next(iter(m.get("ISBN") or []), None)
+    artikelnummer = _artikelnummer(m) if m.get("type") == "journal-article" else None
+    seiten = None if artikelnummer and artikelnummer == m.get("page") else m.get("page")
     return {"titel": titel, "autoren": _personen(m.get("author")), "herausgeber": _personen(m.get("editor")),
             "verlag": m.get("publisher"), "ort": _ort(m.get("publisher-location")),
             "auflage": str(m["edition-number"]) if m.get("edition-number") else None, "jahr": _jahr(m),
-            "isbn": isbn, "doi": m.get("DOI"), "typ": m.get("type"), "seiten": m.get("page"),
+            "isbn": isbn, "doi": m.get("DOI"), "typ": m.get("type"), "seiten": seiten,
             "buchtitel": _ohne_html((m.get("container-title") or [""])[0]) or None,
             # Zeitschriftenartikel: container-title ist die Zeitschrift, volume der Jahrgang (Band), issue das Heft
             "zeitschrift": (_ohne_html((m.get("container-title") or [""])[0]) or None)
             if m.get("type") == "journal-article" else None,
-            "jahrgang": m.get("volume"), "heft": m.get("issue")}
+            "jahrgang": m.get("volume"), "heft": m.get("issue"), "artikelnummer": artikelnummer}
 
 
 def ist_artikel(d: dict | None) -> bool:
@@ -275,6 +290,7 @@ def ieee_artikel(d: dict) -> str:
         teile.insert(0, personen_ieee(d["autoren"]))
     teile += [f"Bd. {d['jahrgang']}"] if d.get("jahrgang") else []
     teile += [f"Nr. {d['heft']}"] if d.get("heft") else []
+    teile += [f"Art. Nr. {d['artikelnummer']}"] if d.get("artikelnummer") else []
     teile += [f"S. {_seiten(d['seiten'])}"] if d.get("seiten") else []
     teile += [d["jahr"]] if d.get("jahr") else []
     teile += [f"doi: {d['doi']}"] if d.get("doi") else []
@@ -361,6 +377,8 @@ def apa_artikel(d: dict) -> str:
     quelle = f"*{d['zeitschrift']}*"
     if d.get("jahrgang"):
         quelle += f", *{d['jahrgang']}*" + (f"({d['heft']})" if d.get("heft") else "")
+    if d.get("artikelnummer"):
+        quelle += f", Artikel {d['artikelnummer']}"
     if d.get("seiten"):
         quelle += f", {_seiten(d['seiten'])}"
     return f"{vorn} {quelle}." + (f" https://doi.org/{d['doi']}" if d.get("doi") else "")
@@ -423,6 +441,7 @@ def din_artikel(d: dict) -> str:
              else [f"{d['titel']}, {jahr}."])
     teile.append(f"*{d['zeitschrift']}*.")
     angaben = ([f"Bd. {d['jahrgang']}"] if d.get("jahrgang") else []) + ([f"Nr. {d['heft']}"] if d.get("heft") else []) \
+        + ([f"Art. Nr. {d['artikelnummer']}"] if d.get("artikelnummer") else []) \
         + ([f"S. {_seiten(d['seiten'])}"] if d.get("seiten") else [])
     teile += [", ".join(angaben) + "."] if angaben else []
     teile += [f"DOI: {d['doi']}"] if d.get("doi") else []
@@ -473,9 +492,19 @@ def _bib(text: str) -> str:
     return str(text).translate(BIB_MASKE)
 
 
+# Kyrillisch und Griechisch fuer BibTeX-Schluessel (vereinfachte wissenschaftliche Umschrift, auf Kleinbuchstaben
+# ohne Akzente); ohne sie blieb vom Namen nichts ("2020" statt "ivanova2020teoriya")
+UMSCHRIFT_FREMD = {"ου": "ou", **dict(zip("абвгдезийклмнопрстуфыэіґ", "abvgdeziyklmnoprstufyeig")),
+                   "ж": "zh", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch", "ю": "yu", "я": "ya", "є": "ye",
+                   "ъ": "", "ь": "", "ђ": "dj", "ј": "j", "љ": "lj", "њ": "nj", "ћ": "c", "џ": "dz",
+                   **dict(zip("αβγδεζηικλμνξοπρσςτυφω", "avgdeziiklmnxoprsstyfo")), "θ": "th", "χ": "ch", "ψ": "ps"}
+UMSCHRIFT_MUSTER = re.compile("|".join(sorted(UMSCHRIFT_FREMD, key=len, reverse=True)))
+
+
 def _schluesselteil(text: str) -> str:
     text = unicodedata.normalize("NFKD", unicodedata.normalize("NFC", text).translate(UMSCHRIFT))
-    return re.sub(r"[^a-z0-9-]", "", "".join(c for c in text if not unicodedata.combining(c)).lower())
+    text = "".join(c for c in text if not unicodedata.combining(c)).lower()
+    return re.sub(r"[^a-z0-9-]", "", UMSCHRIFT_MUSTER.sub(lambda m: UMSCHRIFT_FREMD[m.group()], text))
 
 
 def bibtex_schluessel(personen: list[tuple[str, str]], jahr: str | None, titel: str) -> str:
@@ -509,6 +538,7 @@ def bibtex_artikel(d: dict) -> str:
         ("author", _bib_personen(d["autoren"]) if d.get("autoren") else None),
         ("title", "{" + _bib(d["titel"]) + "}"),
         ("journal", _bib(d["zeitschrift"])), ("volume", d.get("jahrgang")), ("number", d.get("heft")),
+        ("eid", d.get("artikelnummer")),
         ("pages", re.sub(r"\s*[-–]+\s*", "--", d["seiten"]) if d.get("seiten") else None),
         ("year", d.get("jahr")), ("publisher", _bib(d["verlag"]) if d.get("verlag") else None),
         ("doi", d.get("doi"))])
