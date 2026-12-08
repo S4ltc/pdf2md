@@ -644,3 +644,90 @@ def tabellen_der_seite(seite, tp, ersatz: dict[int, str] | None = None) -> tuple
     """Erkennen und Einsetzen in einem Schritt (siehe gitter() und einsetzen())."""
     tabellen = gitter(seite)
     return einsetzen(tabellen, tp, ersatz) if tabellen else ({}, 0)
+
+
+# ---------------------------------------------------------------- Zaehlen im fertigen Text (Kopffeld tabellen)
+SEITENMARKE = re.compile(r"^<!-- (?:Seite \S+ \(PDF (\d+)\)|PDF-Seite (\d+)|Seite (\d+)) -->$")   # wie pdf2md.seitenmarker
+TRENNZEILE = re.compile(r"^\|(?:---\|)+$")
+TITELZEILE = re.compile(r"^[\s*_#]*(?:Tabelle|Tab\.|Table)\s*([A-Z]{0,2}[.\-–]?\d+(?:[.\-–]\d+)*)")
+TITEL_IM_VERMERK = re.compile(r"(?:Tabelle|Tab\.|Table)\W*([A-Z]{0,2}[.\-–]?\d+(?:[.\-–]\d+)*)")
+FORTSETZUNG = re.compile(r"fortgesetzt|Fortsetzung|continued", re.IGNORECASE)
+MAX_FORTSETZUNGSZEILE = 80      # Zeichen: laengere Zeilen mit "Fortsetzung" sind Fliesstext
+KASTEN_SEITEN = 3               # Kasten mit Vermerk (Deckblatt, Titelei) nur auf den ersten PDF-Seiten ...
+KASTEN_ZEILEN = 3               # ... mit hoechstens so vielen Zeilen ...
+KASTEN_ZELLTEXT = 200           # ... und einer Zelle mit so viel Text (gemessen: 500 bis 2200 Zeichen, Tabellen <= 65)
+
+
+def _zellen(zeile: str) -> list[str]:
+    return [z.strip() for z in zeile.strip().strip("|").split("|")]
+
+
+def zaehlen(text: str) -> int:
+    """Zusammengehoerige Markdown-Tabellen im fertigen Text (fuer das Kopffeld tabellen). Die Ausgabe bleibt je Seite
+    ein eigener Tabellenblock; gezaehlt wird aber
+    - eine ueber Seiten fortgesetzte Tabelle einmal: dazwischen nur Seitenmarker (mindestens einer) und Leerzeilen,
+      dazu hoechstens ein Fortsetzungstitel ("Tabelle 1 (fortgesetzt)", "Tab. 1.2 (Fortsetzung)") oder der
+      wiederholte Titel. Nennt der Titel dieselbe Nummer, genuegt das (das Gitter der Folgeseite kann andere Spalten
+      ergeben); sonst muss die Spaltenzahl gleich sein und, ohne Fortsetzungsvermerk, auch der Spaltenkopf,
+    - ein Kasten mit Vermerk auf den ersten Seiten (Deckblatt, Titelei: hoechstens drei Zeilen, eine Zelle mit langem
+      Text) gar nicht.
+    Ohne Seitenmarker (Einstellung aus) zaehlt jeder Block."""
+    zeilen = text.split("\n")
+    anzahl = 0
+    seite: int | None = None
+    titel: str | None = None        # Nummer des letzten Tabellentitels seit der vorigen Tabelle
+    vorige = None                   # (Spalten, Kopf, Titelnummer) der vorigen Tabelle, solange sie fortgesetzt sein kann
+    # seit der vorigen Tabelle: Seitenmarker / Fortsetzungsvermerk / Titel mit derselben Nummer
+    seitenwechsel = hinweis = gleicher_titel = False
+    i = 0
+    while i < len(zeilen):
+        z = zeilen[i].strip()
+        if "|" in z and i + 1 < len(zeilen) and TRENNZEILE.match(zeilen[i + 1].strip()):
+            j = i + 2
+            while j < len(zeilen) and zeilen[j].strip().startswith("|"):
+                j += 1
+            spalten = zeilen[i + 1].count("---")
+            kopf = _zellen(z[z.index("|"):])        # ohne vorangestellten Hinweis ("⚠[Formel unsicher] | a | b |")
+            block = [kopf] + [_zellen(x) for x in zeilen[i + 2:j]]
+            if (seite is not None and seite <= KASTEN_SEITEN and len(block) <= KASTEN_ZEILEN
+                    and max(len(zelle) for r in block for zelle in r) >= KASTEN_ZELLTEXT):
+                vorige = None                       # Kasten auf dem Deckblatt: keine Tabelle
+            else:
+                fortgesetzt = (vorige is not None and seitenwechsel
+                               and (gleicher_titel or vorige[0] == spalten and (hinweis or vorige[1] == kopf)))
+                if not fortgesetzt:
+                    anzahl += 1
+                vorige = (spalten, kopf, vorige[2] if fortgesetzt else titel)
+            seitenwechsel = hinweis = gleicher_titel = False
+            titel = None                           # ein Titel gilt nur fuer die naechste Tabelle
+            i = j
+            continue
+        m = SEITENMARKE.match(z)
+        if m:
+            seite = int(next(g for g in m.groups() if g))
+            seitenwechsel = True
+        elif z.startswith("#"):
+            vorige, titel = None, None
+        elif z:
+            t = TITELZEILE.match(z)
+            if t:
+                if vorige is not None and vorige[2] is not None and t.group(1) == vorige[2]:
+                    gleicher_titel = True           # wiederholter Titel oder Fortsetzungstitel mit derselben Nummer
+                elif vorige is not None and vorige[2] is None and FORTSETZUNG.search(z):
+                    hinweis = True                  # Fortsetzungstitel, die vorige Tabelle hatte keinen erkannten Titel
+                else:
+                    vorige = None                   # Titel einer anderen Tabelle
+                titel = t.group(1)
+            elif FORTSETZUNG.search(z) and len(z) <= MAX_FORTSETZUNGSZEILE:
+                # Vermerk, auch hinter einer stehen gebliebenen Kopfzeile ("EN 12345:2020 (D) Tabelle 1 (fortgesetzt)")
+                t = TITEL_IM_VERMERK.search(z)
+                if t is None or vorige is None or vorige[2] is None:
+                    hinweis = True
+                elif t.group(1) == vorige[2]:
+                    gleicher_titel = True
+                else:
+                    vorige = None
+            else:
+                vorige = None                       # Text zwischen den Tabellen
+        i += 1
+    return anzahl

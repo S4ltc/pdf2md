@@ -147,6 +147,105 @@ class TestErkennung:
         assert "|---|" not in text and "Tabellen" not in quelle and "tabellen" not in extra
 
 
+def erzeuge_fortgesetzt(pfad, titel_folgeseite="Tabelle 1 (fortgesetzt)"):
+    """Zwei Seiten: Tabelle 1 beginnt unten auf Seite 1 und laeuft auf Seite 2 mit wiederholtem Spaltenkopf weiter."""
+    from fpdf import FPDF
+    pdf = FPDF()
+    pdf.add_font("DejaVu", fname=str(DEJAVU))
+    pdf.set_font("DejaVu", size=10)
+    for seite, (titel, zeilen) in enumerate((("Tabelle 1 — Beispielwerte", range(1, 4)),
+                                             (titel_folgeseite, range(4, 7)))):
+        pdf.add_page()
+        if seite == 0:
+            pdf.multi_cell(0, 6, "Einleitung: " + FUELLTEXT[:300], new_x="LMARGIN", new_y="NEXT")
+        pdf.cell(0, 8, titel, new_x="LMARGIN", new_y="NEXT")
+        for zeile in [["Werkstoff", "Dichte", "E-Modul"]] + [[f"Stoff {k}", f"{k},5", f"{k}0"] for k in zeilen]:
+            for text in zeile:
+                pdf.cell(40, 8, text, border=1)
+            pdf.ln(8)
+        if seite == 1:
+            pdf.ln(4)
+            pdf.multi_cell(0, 6, "Text nach der Tabelle.", new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(pfad))
+    return pfad
+
+
+TABELLE = "| A | B |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |"
+KASTEN = ("| Hinweis | Beispielnorm 12345 |\n|---|---|\n| Datum | 2020-01-01 |\n| " + "Langer Vermerk im Kasten. " * 12
+          + "|  |")
+
+
+class TestZaehlen:
+    """Kopffeld tabellen: zusammengehoerige Tabellen (tabellen.zaehlen auf dem fertigen Text). Vorher zaehlte jede
+    Seite einer fortgesetzten Tabelle einzeln und der Kasten auf dem Deckblatt mit: Normen mit mehr Tabellen als
+    Tabellentiteln (bis 186 gegen 8)."""
+
+    def test_einzelne_tabellen(self):
+        text = f"<!-- Seite 1 (PDF 1) -->\nTabelle 1 — A\n\n{TABELLE}\n\nText.\n\nTabelle 2 — B\n\n{TABELLE}"
+        assert tabellen.zaehlen(text) == 2
+
+    @pytest.mark.parametrize("zwischen", ["**Tabelle 1** (*fortgesetzt*)", "Tabelle 1 (fortgesetzt)",
+                                          "Tab. 1 (Fortsetzung)", "Fortsetzung", "Tabelle 1 — A", ""])
+    def test_fortsetzung_auf_der_folgeseite_zaehlt_einmal(self, zwischen):
+        """Fortsetzung direkt am Anfang der Folgeseite: gleiche Spalten, dazwischen nur der Seitenmarker und ein
+        Fortsetzungs- oder wiederholter Titel (ohne Titel: wiederholter Spaltenkopf)."""
+        text = (f"<!-- Seite 1 (PDF 1) -->\nTabelle 1 — A\n\n{TABELLE}\n\n<!-- Seite 2 (PDF 2) -->\n{zwischen}\n\n"
+                f"{TABELLE}\n\n<!-- PDF-Seite 3 -->\n{zwischen}\n\n{TABELLE}\n\nText danach.")
+        assert tabellen.zaehlen(text) == 1
+
+    @pytest.mark.parametrize("zwischen", ["Tabelle 2 — B", "Ein Absatz zwischen den Tabellen.", "## 4 Abschnitt"])
+    def test_neue_tabelle_auf_der_folgeseite(self, zwischen):
+        text = f"<!-- Seite 1 (PDF 1) -->\n{TABELLE}\n\n<!-- Seite 2 (PDF 2) -->\n{zwischen}\n\n{TABELLE}"
+        assert tabellen.zaehlen(text) == 2
+
+    def test_andere_spalten_oder_anderer_kopf_ohne_fortsetzungstitel(self):
+        drei = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |"
+        anderer_kopf = "| X | Y |\n|---|---|\n| 1 | 2 |"
+        assert tabellen.zaehlen(f"<!-- Seite 1 (PDF 1) -->\n{TABELLE}\n\n<!-- Seite 2 (PDF 2) -->\n{drei}") == 2
+        assert tabellen.zaehlen(f"<!-- Seite 1 (PDF 1) -->\n{TABELLE}\n\n<!-- Seite 2 (PDF 2) -->\n"
+                                f"{anderer_kopf}") == 2
+
+    def test_fortsetzungstitel_mit_derselben_nummer_auch_bei_anderen_spalten(self):
+        """Das Gitter der Folgeseite kann anders zerfallen (andere Spaltenzahl); der Titel mit derselben Nummer sagt,
+        dass es dieselbe Tabelle ist. Ein Fortsetzungsvermerk ohne Nummer reicht dafuer nicht."""
+        drei = "| A | B | C |\n|---|---|---|\n| 1 | 2 | 3 |"
+        anfang = f"<!-- Seite 1 (PDF 1) -->\nTabelle 1 — A\n\n{TABELLE}\n\n<!-- Seite 2 (PDF 2) -->\n"
+        assert tabellen.zaehlen(f"{anfang}**Tabelle 1** (*fortgesetzt*)\n\n{drei}") == 1
+        assert tabellen.zaehlen(f"{anfang}Fortsetzung\n\n{drei}") == 2
+        # Vermerk hinter einer stehen gebliebenen Kopfzeile der Norm
+        assert tabellen.zaehlen(f"{anfang}EN 12345:2020 (D) Tabelle 1 (*fortgesetzt*)\n\n{drei}") == 1
+        assert tabellen.zaehlen(f"{anfang}EN 12345:2020 (D) Tabelle 2 (*fortgesetzt*)\n\n{TABELLE}") == 2
+
+    def test_zwei_tabellen_auf_derselben_seite_bleiben_zwei(self):
+        assert tabellen.zaehlen(f"<!-- Seite 1 (PDF 1) -->\n{TABELLE}\n\n{TABELLE}") == 2
+
+    def test_kopfzeile_mit_vorangestelltem_hinweis(self):
+        """Die Formelreparatur kann der Kopfzeile "⚠[Formel unsicher] " voranstellen; die Tabelle zaehlt trotzdem."""
+        text = f"<!-- Seite 1 (PDF 1) -->\n⚠[Formel unsicher] {TABELLE}"
+        assert tabellen.zaehlen(text) == 1
+
+    def test_kasten_auf_dem_deckblatt_zaehlt_nicht(self):
+        """Kasten mit Vermerk auf den ersten Seiten (hoechstens drei Zeilen, eine Zelle mit langem Text): keine
+        Tabelle im Sinne der Auswertung. Der Text bleibt, wie er ist."""
+        text = f"<!-- PDF-Seite 1 -->\n{KASTEN}\n\n<!-- Seite 1 (PDF 3) -->\n# Norm\n\nTabelle 1 — A\n\n{TABELLE}"
+        assert tabellen.zaehlen(text) == 1
+        assert tabellen.zaehlen(f"<!-- Seite 7 (PDF 9) -->\n{KASTEN}") == 1        # weiter hinten: Tabelle
+
+    def test_ohne_tabellen(self):
+        assert tabellen.zaehlen("<!-- Seite 1 (PDF 1) -->\nNur Text | mit Strich.") == 0
+
+    def test_umwandeln_zaehlt_die_fortgesetzte_tabelle_einmal(self, arbeitsordner, konverter, tmp_path):
+        pdf = erzeuge_fortgesetzt(tmp_path / "t.pdf")
+        text, quelle, extra = p.umwandeln(pdf, 2, konverter)
+        assert text.count("|---|---|---|") == 2              # die Ausgabe bleibt: je Seite ein Tabellenblock
+        assert extra["tabellen"] == 1
+
+    def test_umwandeln_neue_tabelle_auf_der_folgeseite(self, arbeitsordner, konverter, tmp_path):
+        pdf = erzeuge_fortgesetzt(tmp_path / "t.pdf", titel_folgeseite="Tabelle 2 — Weitere Beispielwerte")
+        text, quelle, extra = p.umwandeln(pdf, 2, konverter)
+        assert extra["tabellen"] == 2
+
+
 class TestKeineTabelle:
     def test_fast_leeres_gitter_ist_ein_diagramm(self, tmp_path):
         """Ein Diagramm mit Gitternetz und zwei Achsenbeschriftungen ist keine Tabelle."""

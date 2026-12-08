@@ -166,8 +166,18 @@ def test_tabellentitel_fett_und_je_kapitel_neu_nummeriert():
     assert k["tabellentitel"] == 3
 
 
+def test_tabellentitel_mit_geschuetztem_leerzeichen_anhang_und_ohne_verzeichnis():
+    """Normen: "Tabelle\\xa01" (geschuetztes Leerzeichen) und Anhangstabellen ("Tabelle B.1", "Tabelle ZA.1") fehlten
+    im Nenner; Eintraege im Tabellenverzeichnis ("Tabelle 1 — Titel … 11") zaehlten dagegen doppelt."""
+    text = ("Tabelle\xa01 — Erster Titel … 11\nTabelle\xa02 — Zweiter Titel ....... 12\n"     # Verzeichnis
+            "# 1 Abschnitt\n**Tabelle\xa01 — Erster Titel**\n| a | b |\n**Tabelle\xa02 — Zweiter Titel**\n| a | b |\n"
+            "**Tabelle\xa02** (*fortgesetzt*)\n| a | b |\n"
+            "# Anhang\nTabelle B.1 — Anhangstabelle\n| a | b |\n**Tabelle ZA.1 — Zuordnung**\n| a | b |\n")
+    assert A.tabellentitel_zaehlen(text) == 4
+
+
 def test_textqualitaet_ueber_der_hoechstzahl_ist_kein_anteil():
-    """Normen: Deckblatt als Tabelle, Tabelle je Seite einzeln, Titel in der Tabelle -> mehr Tabellen als Titel.
+    """Tabellen ohne Titel (Abkuerzungslisten, Formblaetter), Titel in der Tabelle -> mehr Tabellen als Titel.
     Dann gibt es keinen Prozentwert (vorher "800 %"), sondern einen Hinweis."""
     norm = {"seiten": 10, "formelzeichen": 0, "fragezeichen": 0, "unsicher": 0, "formelzeilen": 0, "tabellen": 8,
             "tabellentitel": 1, "ueberschriften": 0, "ueberschriften_im_text": 0, "spaltenseiten": 0, "gedruckt": 0,

@@ -1329,9 +1329,6 @@ def umwandeln(pfad: Path, seiten: int | None, konverter: MarkItDown) -> tuple[st
             if spaltenstat.get("zeichen") and zeichen.statistik_text(spaltenstat["zeichen"]):
                 extra["zeichen"] = spaltenstat["zeichen"]
                 melden(f"   Zeichen korrigiert: {zeichen.statistik_text(spaltenstat['zeichen'])}")
-            if spaltenstat.get("tabellen"):
-                extra["tabellen"] = spaltenstat["tabellen"]
-                melden(f"   Tabellen als Markdown übernommen: {spaltenstat['tabellen']}")
             if spaltenstat.get("formelsatz"):
                 extra["formelsatz"] = spaltenstat["formelsatz"]
                 melden(f"   Formelsatz: {_formelsatztext(spaltenstat['formelsatz'])}")
@@ -1377,6 +1374,12 @@ def umwandeln(pfad: Path, seiten: int | None, konverter: MarkItDown) -> tuple[st
                 if anzahl:
                     extra["hervorhebungen"] = anzahl
                     melden(f"   Fett/kursiv übernommen: {anzahl} Stellen")
+            if spaltenstat.get("tabellen"):
+                # gezaehlt am fertigen Text: fortgesetzte Tabelle einmal, Kasten auf dem Deckblatt nicht (tabellen.zaehlen)
+                anzahl = tabellen.zaehlen(text)
+                if anzahl:
+                    extra["tabellen"] = anzahl
+                    melden(f"   Tabellen als Markdown übernommen: {anzahl}")
             return text, quelle, extra
         except Exception as e:
             melden(f"   PDFium hat die Datei nicht gelesen ({e}), verwende MarkItDown ...")

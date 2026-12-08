@@ -29,17 +29,22 @@ FORMELTEILE = re.compile(r"(\d+) Formelteile")
 ZAHL_VORN = re.compile(r"\s*(\d+)")
 IM_TEXT = re.compile(r"\((\d+) direkt im Text")
 FORMELZEILE = re.compile(r"\$[^$\n]+\$")                    # wie pdf2md.FORMELSTUECK: eine Zeile mit LaTeX-Formel
-# Tabellentitel am Zeilenanfang ("Tabelle 3.2", "Tab. 4-1", "Table A1", fett "**Tabelle 1**."), dazu Ueberschriften:
-# Handbuecher nummerieren je Kapitel neu, deshalb zaehlt jeder Titel (siehe tabellentitel_zaehlen)
-TABELLENTITEL = re.compile(r"^[ \t]*(?:(#+)[ \t]*|(?:#+[ \t]*)?(?:\*\*|__)?[ \t]*(?:Tabelle|Tab\.|Table)[ \t]*"
-                           r"([A-Z]?\d+(?:[.\-–]\d+)*))", re.MULTILINE)
+# Tabellentitel am Zeilenanfang ("Tabelle 3.2", "Tab. 4-1", "Table A1", Anhang "Tabelle B.1"/"ZA.1", fett
+# "**Tabelle 1**.", Normen mit geschuetztem Leerzeichen "Tabelle\xa01"), dazu Ueberschriften: Handbuecher nummerieren
+# je Kapitel neu, deshalb zaehlt jeder Titel (siehe tabellentitel_zaehlen)
+TABELLENTITEL = re.compile(r"^[ \t]*(?:(#+)[ \t]*|(?:#+[ \t]*)?(?:\*\*|__)?[ \t]*(?:Tabelle|Tab\.|Table)[ \t\xa0]*"
+                           r"([A-Z]{0,2}\.?\d+(?:[.\-–]\d+)*))(.*)$", re.MULTILINE)
+VERZEICHNISZEILE = re.compile(r"(?:…|\.[ .]*\.)[ \t\xa0]*\d+[ \t]*$")      # "Tabelle 1 — Titel … 11" (Verzeichnis)
 
 
 def tabellentitel_zaehlen(text: str) -> int:
     """Verschiedene Tabellen nach ihren Titeln. Dieselbe Nummer wie beim vorigen Titel ohne Ueberschrift dazwischen
-    ist dieselbe Tabelle (Fortsetzung oder auf der Folgeseite wiederholter Titel)."""
+    ist dieselbe Tabelle (Fortsetzung oder auf der Folgeseite wiederholter Titel). Eintraege eines
+    Tabellenverzeichnisses (Punktfuehrer oder "…" vor der Seitenzahl) sind keine Titel."""
     anzahl, vorige = 0, None
-    for ueberschrift, nummer in TABELLENTITEL.findall(text):
+    for ueberschrift, nummer, rest in TABELLENTITEL.findall(text):
+        if not ueberschrift and VERZEICHNISZEILE.search(rest):
+            continue
         if ueberschrift:
             vorige = None
         elif nummer != vorige:
@@ -235,7 +240,7 @@ QUALITAET = (
 
 
 # Wert ueber der Hoechstzahl ist kein Anteil: dann zeigt die Oberflaeche diesen Hinweis statt "800 %". Bei Tabellen
-# zaehlt eine Tabelle ueber mehrere Seiten je Seite, das Normdeckblatt zaehlt mit, Titel in der Tabelle fehlen im Nenner.
+# bleibt das moeglich: Tabellen ohne Titel (Abkuerzungslisten, Formblaetter), Titel in der Tabelle fehlen im Nenner.
 UEBER = {"Tabellen als Markdown": "mehr Tabellen als Titel im Text erkannt"}
 
 
