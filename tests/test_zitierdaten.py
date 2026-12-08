@@ -116,6 +116,44 @@ class TestNachschlagen:
         assert z.crossref("10.1000/xyz") is None
         assert gesehen["ua"] == "pdf2md/1.0" and gesehen["url"] == "https://api.crossref.org/works/10.1000/xyz"
 
+    def test_voruebergehender_fehler_wird_nicht_gemerkt(self, monkeypatch):
+        """Zeitueberschreitung oder Serverfehler: der naechste Abruf fragt neu (vorher blieb None fuer den ganzen Lauf)."""
+        aufrufe = []
+
+        class Antwort:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b"daten"
+
+        def urlopen(anfrage, timeout):
+            aufrufe.append(anfrage.full_url)
+            if len(aufrufe) == 1:
+                raise TimeoutError("zu langsam")
+            return Antwort()
+
+        monkeypatch.setattr(z.urllib.request, "urlopen", urlopen)
+        z._zwischenspeicher.clear()
+        assert z._abrufen("https://api.crossref.org/works/10.1000/abc") is None
+        assert z._abrufen("https://api.crossref.org/works/10.1000/abc") == b"daten"
+
+    def test_nicht_gefunden_wird_gemerkt(self, monkeypatch):
+        aufrufe = []
+
+        def urlopen(anfrage, timeout):
+            aufrufe.append(anfrage.full_url)
+            raise z.urllib.error.HTTPError(anfrage.full_url, 404, "Not Found", {}, None)
+
+        monkeypatch.setattr(z.urllib.request, "urlopen", urlopen)
+        z._zwischenspeicher.clear()
+        assert z._abrufen("https://api.crossref.org/works/10.1000/fehlt") is None
+        assert z._abrufen("https://api.crossref.org/works/10.1000/fehlt") is None
+        assert len(aufrufe) == 1
+
     def test_offline(self, monkeypatch):
         monkeypatch.setattr(z, "_abrufen", lambda url: None)
         assert z.nachschlagen([BUCH_DOI, "9783000000013"]) is None
@@ -132,6 +170,39 @@ class TestKapitel:
                     "„Berechnung von Beispielen“, in *Atlas der Beispiele*, 12. Aufl., P. Sommer und J. Winter, "
                     f"Hrsg. Berlin: Springer Vieweg, 2019, S. 33–48, doi: {BUCH_DOI}_5. -->\n# 5 Berechnung")
         assert erwartet in neu
+
+    def test_kapitel_ohne_antwort_wird_einmal_nachgefragt(self, netz, monkeypatch):
+        """Crossref antwortet unter Last nicht auf jedes Kapitel (gleicher Code, mal 4, mal 5 Kapitelquellen).
+        Kapitel ohne Antwort werden nach dem letzten Stapel einmal nachgefragt."""
+        buch = z.nachschlagen([BUCH_DOI])
+        kapitel6 = f"https://api.crossref.org/works/{BUCH_DOI}_6"
+        antwort6 = dict(CROSSREF[f"https://api.crossref.org/works/{BUCH_DOI}_5"], title=["Zweites Beispiel"],
+                        DOI=f"{BUCH_DOI}_6")
+        vorher = z._abrufen
+        versuche = []
+
+        def abrufen(url):
+            if url == kapitel6:
+                versuche.append(url)
+                return json.dumps({"message": antwort6}).encode() if len(versuche) > 1 else None
+            return vorher(url)
+
+        monkeypatch.setattr(z, "_abrufen", abrufen)
+        monkeypatch.setattr(z, "NACHFRAGE_PAUSE", 0)
+        text = (f"<!-- Seite 33 (PDF 41) -->\nhttps://doi.org/{BUCH_DOI}_5\n\n"
+                f"<!-- Seite 49 (PDF 57) -->\nhttps://doi.org/{BUCH_DOI}_6\n")
+        neu, anzahl = z.kapitel_einfuegen(text, buch)
+        assert anzahl == 2 and len(versuche) == 2
+        assert "„Zweites Beispiel“" in neu
+
+    def test_ohne_netz_keine_nachfrage(self, netz, monkeypatch):
+        buch = z.nachschlagen([BUCH_DOI])
+        abgefragt = []
+        monkeypatch.setattr(z, "_abrufen", lambda url: abgefragt.append(url))
+        monkeypatch.setattr(z, "NACHFRAGE_PAUSE", 0)
+        text = "".join(f"<!-- Seite {n} (PDF {n}) -->\nhttps://doi.org/{BUCH_DOI}_{n}\n" for n in range(1, 21))
+        assert z.kapitel_einfuegen(text, buch) == (text, 0)
+        assert len(abgefragt) == z.KAPITEL_STAPEL          # erster Stapel ohne jede Antwort: Schluss, keine Nachfrage
 
     def test_monografie_bekommt_keine_kapitelquellen(self, netz):
         buch = {"titel": "T", "autoren": [("A", "B")], "doi": BUCH_DOI, "typ": "monograph"}

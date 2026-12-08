@@ -19,6 +19,8 @@ import concurrent.futures
 import json
 import re
 import unicodedata
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -26,6 +28,7 @@ USER_AGENT = "pdf2md/1.0"          # bewusst ohne Kontaktangabe (Datenschutz)
 TIMEOUT = 10
 MAX_KAPITEL = 400                  # hoechstens so viele Kapitel-DOIs je Buch nachschlagen
 KAPITEL_STAPEL = 8                 # so viele Kapitel je Stapel; ein Stapel ganz ohne Antwort beendet das Nachschlagen
+NACHFRAGE_PAUSE = 2                # Sekunden vor der einmaligen Nachfrage nach Kapiteln ohne Antwort (Crossref drosselt)
 DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>()]+")
 KAPITEL_DOI = re.compile(r"10\.\d{4,9}/[^\s\"<>()]+?_\d+(?![\d])")
 MARC = "{http://www.loc.gov/MARC21/slim}"
@@ -34,15 +37,21 @@ _zwischenspeicher: dict[str, object] = {}
 
 
 def _abrufen(url: str) -> bytes | None:
-    """Laedt eine Adresse (nur DOI/ISBN darin). None bei jedem Fehler (offline, Zeitueberschreitung, 404)."""
+    """Laedt eine Adresse (nur DOI/ISBN darin). None bei jedem Fehler (offline, Zeitueberschreitung, 404).
+    Gemerkt werden nur Antworten und "gibt es nicht" (404/410); ein voruebergehender Fehler (Zeitueberschreitung,
+    429, 5xx, kein Netz) wird beim naechsten Mal neu gefragt."""
     if url in _zwischenspeicher:
         return _zwischenspeicher[url]
     try:
         anfrage = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with urllib.request.urlopen(anfrage, timeout=TIMEOUT) as antwort:
             daten = antwort.read()
+    except urllib.error.HTTPError as fehler:
+        if fehler.code in (404, 410):
+            _zwischenspeicher[url] = None
+        return None
     except Exception:
-        daten = None
+        return None
     _zwischenspeicher[url] = daten
     return daten
 
@@ -590,6 +599,14 @@ def kapitel_einfuegen(text: str, buch: dict, stil: str = "ieee") -> tuple[str, i
             if not any(stapel):
                 daten += [None] * (len(funde) - len(daten))
                 break
+        else:
+            # Crossref beantwortet unter Last nicht jede Anfrage (gleicher Code: mal 4, mal 5 Kapitelquellen); was
+            # fehlt, einmal nachfragen. "Gibt es nicht" (404) merkt sich _abrufen, das kostet keine zweite Anfrage.
+            fehlend = [i for i, d in enumerate(daten) if not d]
+            if fehlend:
+                time.sleep(NACHFRAGE_PAUSE)
+                for i, d in zip(fehlend, pool.map(lambda i: crossref(funde[i][1]), fehlend)):
+                    daten[i] = d
     einfuegen = []                               # (Position, Zeile)
     for (pos, doi), m in zip(funde, daten):
         if not m or not m.get("author"):
