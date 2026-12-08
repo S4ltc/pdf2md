@@ -119,6 +119,15 @@ def aus_randzahlen(alle: list[set[int]]) -> list[int | None]:
     return ergebnis
 
 
+ROEMISCH = re.compile(r"(?=[ivxlcdm])m{0,4}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", re.IGNORECASE)
+
+
+def zitierbar(label: str) -> bool:
+    """Ein Label ist eine Seitenzahl, wenn eine Ziffer darin steht ("12", "C1", "B 11") oder es roemisch ist ("xii").
+    Reine Buchstaben ("Cover", "b" bis "ttt" fuer Anzeigenseiten) nennen keine Seite, die man zitieren koennte."""
+    return any(c.isdigit() for c in label) or bool(ROEMISCH.fullmatch(label))
+
+
 def _als_zahl(label: str | None) -> int | None:
     return int(label) if label and label.isdigit() else None
 
@@ -127,7 +136,7 @@ def zuordnen(labels: list[str | None] | None, randzahlen: list[set[int]]) -> tup
     """Gedruckte Seitenzahl je Seite (Text, z.B. "197" oder "xii", sonst None) und die Quelle."""
     n = len(randzahlen)
     aus_rand = aus_randzahlen(randzahlen)
-    labels = (labels or []) + [None] * (n - len(labels or []))
+    labels = [l if l and zitierbar(l) else None for l in labels or []] + [None] * (n - len(labels or []))
     eigene = [i for i, l in enumerate(labels[:n]) if l and l != str(i + 1)]
     if labels and len(eigene) >= max(1, n // 10):
         # Label nur, wenn es den Randzahlen nicht widerspricht (manche PDFs haben Labels, die nicht zur Druckseite passen)

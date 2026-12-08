@@ -70,6 +70,15 @@ class TestZuordnen:
     def test_ohne_alles(self):
         assert sz.zuordnen(None, rand(None, None)) == ([None, None], "")
 
+    def test_label_nur_aus_buchstaben_ist_keine_seitenzahl(self):
+        """Umschlag und Anzeigenseiten: "Cover", "b" ... "ttt" sind nicht zitierbar, die Seite bekommt den Marker
+        mit der PDF-Seite. Roemische Zahlen und Labels mit Ziffer ("C1", "B 11") bleiben (Nutzerentscheidung 2026-12-08)."""
+        labels = ["Cover", "C1", "xii", "XIV", "b", "ttt", "1", "2", "3", "B 11"]
+        gedruckt, quelle = sz.zuordnen(labels, rand(*([None] * 10)))
+        assert gedruckt == [None, "C1", "xii", "XIV", None, None, "1", "2", "3", "B 11"]
+        assert quelle == "Seitenlabel der PDF"
+        assert p.seitenmarker(1, gedruckt[0]) == "<!-- PDF-Seite 1 -->"
+
 
 class TestSeitenmarker:
     def test_marker_mit_gedruckter_seite(self):
