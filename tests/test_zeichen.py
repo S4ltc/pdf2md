@@ -236,6 +236,41 @@ class TestTremaInFormeln:
         assert korrigiert(seite) == text
 
 
+def toc_zeile(wort: str, punkte: int, vokal: int) -> tuple[str, Seite]:
+    """Inhaltsverzeichniszeile einer LaTeX-Schrift (gemessen an einem Lehrbuch): das Trema steht im Zeichenstrom ganz
+    hinten, hinter Fuellpunkten und Seitenzahl ("Prufung . . . . 12 ¨"), raeumlich aber ueber dem Vokal im Wort."""
+    text = "3.1 " + wort + " " + ". " * punkte + "12 ¨"
+    u = 4 + vokal
+    rahmen = {len(text) - 1: (u + 0.2, u + 0.8, 10.5, 11.5)}
+    return text, Seite(text, schrift="CMR12", rahmen=rahmen, erzeugt={len(text) - 2})
+
+
+class TestTremaImInhaltsverzeichnis:
+    def test_trema_hinter_fuellpunkten(self):
+        text, seite = toc_zeile("Prufung der Beispiele", 25, 2)
+        assert len(text) - text.index("u") > zeichen.UMLAUT_FENSTER
+        assert zeichen.verdaechtig(text)
+        assert korrigiert(seite) == "3.1 Prüfung der Beispiele " + ". " * 25 + "12"
+
+    def test_ohne_fuellpunkte_gilt_das_fenster(self):
+        """Nur Fuellpunkte heben die Grenze auf; ohne sie bleibt ein weit entferntes Trema stehen."""
+        text, seite = toc_zeile("Prufung der Beispiele und noch viel mehr Text dahinter", 0, 2)
+        assert len(text) - text.index("u") > zeichen.UMLAUT_FENSTER
+        assert korrigiert(seite) == text
+
+    def test_nicht_ueber_die_zeile_hinaus(self):
+        """Der Vokal wird nur in derselben Zeile gesucht, nicht im Eintrag darueber."""
+        text, seite = toc_zeile("Muster", 25, 1)
+        vorher = "1.1 Grundlagen\n"
+        rahmen = {k + len(vorher): r for k, r in ((k, z["box"]) for k, z in enumerate(seite.zeichen))}
+        u = vorher.index("a")                                           # das "a" in "Grundlagen" ...
+        rahmen[len(vorher) + len(text) - 1] = (u + 0.2, u + 0.8, 10.5, 11.5)   # ... liegt unter dem Trema
+        for k in range(len(vorher), len(vorher) + len(text) - 1):
+            rahmen[k] = (float(k) + 100, float(k) + 101, 0.0, 10.0)    # die TOC-Zeile liegt woanders
+        seite = Seite(vorher + text, schrift="CMR12", rahmen=rahmen, erzeugt={len(vorher) + len(text) - 2})
+        assert korrigiert(seite) == vorher + text
+
+
 MACROMAN_TEXT = ("Die Europ‰ische Norm gilt f¸r St‰hle. Die Pr¸fung muss durchgef¸hrt werden, "
                  "Ñharmonisierte Normì und Schweiﬂnaht ó nur so.")
 

@@ -418,6 +418,17 @@ MAX_ZEILEN_BRUCH = 2    # Zaehler/Nenner mit mehr Zeilen: Tabelle mit Linie daru
 MAX_LUECKE_BRUCH = 1.5  # groessere Luecke (x Schrift) in Zaehler/Nenner: Tabellenspalten, kein Bruch
 
 
+# Zaehler oder Nenner eines Bruchs aus Woertern: hoechstens drei Woerter, nur Buchstaben (Bindestrich im Wort erlaubt)
+WORTBRUCH = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)*(?: [^\W\d_]+(?:-[^\W\d_]+)*){0,2}")
+# ... und so weit (x Schrift) duerfen ihre Mitten auseinanderliegen. Gemessen an 57 Buechern: Brueche 0 bis 0,02;
+# Tabellenkopf ueber Zeile 1,7, Beschriftung zweier Zeilen mit Linie dazwischen 0,25
+WORTBRUCH_VERSATZ = 0.1
+
+
+def _mitte(teile: list[Teil]) -> float:
+    return (min(t.l for t in teile) + max(t.r for t in teile)) / 2
+
+
 def _kompakt(teile: list[Teil]) -> bool:
     """Zaehler und Nenner sind kurz und dicht gesetzt; Tabellenkoepfe ueber einer Linie haben Spaltenluecken."""
     zeilen = _zeilen(teile)
@@ -458,8 +469,12 @@ def _bruch(b: tuple[float, float, float], teile: list[Teil]) -> Teil | None:
     nenner, u2 = _innen(unten)
     if not zaehler or not nenner:
         return None
-    # Fliesstext ueber und unter einer Linie (Ueberschrift, Tabellenkopf "Tabelle 5.6 (Fortsetzung)") ist kein Bruch
-    if len(re.findall(r"(?<![\\\w])[^\W\d_]{4,}", zaehler + " " + nenner)) >= 3:
+    # Fliesstext ueber und unter einer Linie (Ueberschrift, Tabellenkopf "Tabelle 5.6 (Fortsetzung)") ist kein Bruch;
+    # ausser Zaehler und Nenner sind je eine kurze Zeile nur aus Woertern ("Flaeche der Kanten" / "Probenvolumen"),
+    # mittig uebereinander wie im Formelsatz (Tabellenkopf ueber Zeile und Beschriftungen stehen linksbuendig)
+    if len(re.findall(r"(?<![\\\w])[^\W\d_]{4,}", zaehler + " " + nenner)) >= 3 and not (
+            len(_zeilen(oben)) == 1 == len(_zeilen(unten)) and WORTBRUCH.fullmatch(zaehler)
+            and WORTBRUCH.fullmatch(nenner) and abs(_mitte(oben) - _mitte(unten)) <= WORTBRUCH_VERSATZ * g):
         return None
     alle = oben + unten
     return Teil(sorted(k for t in alle for k in t.indizes), rf"\frac{{{zaehler}}}{{{nenner}}}", l, r,
@@ -593,6 +608,7 @@ def ersatz(seite, tp, korrektur: dict[int, str] | None = None, striche: list | N
     teile = zeichen(tp, korrektur, zuordnung)
     if not teile:
         return {}, statistik
+    im_strom = list(teile)
     teile, stuecke = _zusammensetzen(teile, striche)
     ergebnis: dict[int, str] = {}
     # 1) Zeilen mit Formelstuecken: ganz neu setzen (Lesereihenfolge von links nach rechts)
@@ -615,7 +631,8 @@ def ersatz(seite, tp, korrektur: dict[int, str] | None = None, striche: list | N
         erster = min(zeile, key=lambda t: t.folge)
         for k in alle_k:
             ergebnis[k] = ""
-        if text.lstrip(UNSICHER).startswith("$"):
+        if text.lstrip(UNSICHER).startswith("$") or (text.removeprefix(UNSICHER)[:1].isupper()
+                                                      and _nach_trennung(im_strom, erster, belegt | set(alle_k))):
             # abgesetzte Formel: eigener Absatz (wie bei Tabellen), sonst klebt sie am Fliesstext davor
             ergebnis[erster.indizes[0]] = f"\r\n{ABSATZ}\r\n{text}\r\n{ABSATZ}\r\n"
         else:
@@ -655,6 +672,25 @@ def ersatz(seite, tp, korrektur: dict[int, str] | None = None, striche: list | N
             _schreiben(ergebnis, t, t.text)
             statistik["akzente"] = statistik.get("akzente", 0) + 1
     return ergebnis, statistik
+
+
+TRENNMARKEN = ("-", "­", "￾", "\x02")
+
+
+def _nach_trennung(im_strom: list[Teil], erster: Teil, belegt: set[int]) -> bool:
+    """Steht im Zeichenstrom direkt vor der neu gesetzten Zeile (ohne Leerzeichen oder Zeilenwechsel) eine
+    Silbentrennung ("er" + Trennmarke)? Dann hat PDFium die neu gesetzte Zeile an eine getrennte Zeile gehaengt.
+    Beginnt sie gross ("Wert = a/b"), geht das Wort dort nicht weiter (ohne eigenen Absatz verband pdf2md es zu
+    "erWert"); beginnt sie klein, ist sie die Fortsetzung ("ver" + "knüpfen $x$") und bleibt im Fluss (gemessen:
+    rund 180 solche Zeilen in 57 Buechern)."""
+    if erster.leer_davor or not 2 <= erster.folge <= len(im_strom):
+        return False
+    marke, davor = im_strom[erster.folge - 1], im_strom[erster.folge - 2]
+    if set(marke.indizes) & belegt:
+        return False
+    code = re.fullmatch("\\d+:(\\d+)", marke.text)       # Platzhalter (Code 2 = Trennmarke von PDFium)
+    ist_marke = marke.text in TRENNMARKEN or (code is not None and int(code.group(1)) == 2)
+    return ist_marke and not marke.leer_davor and davor.text[-1:].isalpha()
 
 
 def _zeilen_im_strom(teile: list[Teil]) -> list[list[Teil]]:

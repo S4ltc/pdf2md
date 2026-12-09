@@ -674,6 +674,10 @@ def _trennungen_verbinden(text: str) -> str:
         buchstabe, wort = m.group(1), m.group(3)
         if wort.lower().rstrip(".,;:") in KOORDINATION:      # "Ein- und Ausgabe": Strich und Leerzeichen bleiben
             return f"{buchstabe}- {wort}"
+        stamm = wort.split("$", 1)[0]
+        if "$" in wort and not (len(stamm) >= 2 and stamm.isalpha()):
+            return f"{buchstabe}-\n{wort}"                   # Formel danach ("v̄$_{1}$", "$x = 1$"): keine Silbe
+        #                                                      ("Wärme-" + "strom$^{a}$" mit Fussnote: verbinden)
         if wort[0].islower():                                # "Kon-\nstruktion" -> "Konstruktion"
             return f"{buchstabe}{wort}"
         return f"{buchstabe}-{wort}"                         # "Maschinenbau-\nTechniker": Silben gehen klein weiter,

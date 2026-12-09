@@ -16,6 +16,11 @@ class TestSilbentrennung:
         ("geschwindigkeits￾\nund Beschleunigung", "geschwindigkeits- und Beschleunigung"),
         ("Seite 12-\n15 ist", "Seite 12-\n15 ist"),                             # Zahlenbereich bleibt
         ("Ende-zu-Ende Test", "Ende-zu-Ende Test"),                             # Strich mitten in der Zeile bleibt
+        # Formelzeile danach (Formelsatz, Abbildung): nicht verbinden, sonst entstand "Kontaktv̄$_{1}$"
+        ("Kontakt-\nv̄$_{1}$", "Kontakt-\nv̄$_{1}$"),
+        ("Kontakt￾\nv$_{1}$ ist", "Kontakt-\nv$_{1}$ ist"),
+        ("Kontakt-\n$x = 1$", "Kontakt-\n$x = 1$"),
+        ("Wärme-\nstrom$^{a}$ ist", "Wärmestrom$^{a}$ ist"),                    # Fussnotenzeichen am Wort: verbinden
     ])
     def test_faelle(self, roh, erwartet):
         assert p._trennungen_verbinden(roh) == erwartet

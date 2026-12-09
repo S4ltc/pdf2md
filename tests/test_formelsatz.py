@@ -73,6 +73,45 @@ class TestBruch:
         unten = [teil(c, 60 + 6 * i, 92.0, folge=20 + i) for i, c in enumerate("naechste Zeile")]
         assert fs._bruch((104.0, 84.0, 108.0), oben + unten) is None
 
+    @staticmethod
+    def woerter(text, y, folge=0, x=60.0):
+        """Eine Zeile Text (Zeichen 5.5 breit, Leerzeichen 3 breit) ab x mit Grundlinie y."""
+        teile, leer = [], False
+        for c in text:
+            if c == " ":
+                x, leer = x + 3.0, True
+                continue
+            teile.append(teil(c, x, y, folge=folge + len(teile), leer=leer))
+            x, leer = x + 5.5, False
+        return teile
+
+    def strich_ueber(self, oben, unten):
+        return (104.0, min(t.l for t in oben + unten) - 1, max(t.r for t in oben + unten) + 1)
+
+    def test_bruch_aus_woertern(self):
+        """Regression: Zaehler und Nenner aus Woertern (Tabelle "Flaeche der Kanten" je "Probenvolumen") sind ein
+        Bruch, auch mit drei Woertern ab vier Buchstaben; vorher galt das als Fliesstext ueber einer Linie."""
+        oben = self.woerter("Fläche der Kanten", 108.0)
+        unten = self.woerter("Probenvolumen", 92.0, folge=50, x=68.5)         # mittig darunter
+        stueck = fs._bruch(self.strich_ueber(oben, unten), oben + unten)
+        assert stueck is not None and stueck.text == r"\frac{Fläche der Kanten}{Probenvolumen}"
+
+    def test_linksbuendige_woerter_sind_kein_bruch(self):
+        """Tabellenkopf ueber einer Zeile ("Weiche Kunststoffe" / "Beispielstoff"): linksbuendig, nicht mittig."""
+        oben = self.woerter("Weiche Kunststoffe", 108.0)
+        unten = self.woerter("Beispielstoff", 92.0, folge=50)
+        assert fs._bruch(self.strich_ueber(oben, unten), oben + unten) is None
+
+    @pytest.mark.parametrize("zaehler, nenner", [
+        ("Die Werte gelten nur hier.", "Weiter im Text"),           # Satzzeichen eines Satzes
+        ("Tabelle 5.6 (Fortsetzung)", "Werkstoff Dicke"),            # Tabellenkopf ueber einer Linie
+        ("Grosse Werte bei hohen Lasten", "Kleine Werte"),          # mehr als drei Woerter: Fliesstext
+    ])
+    def test_fliesstext_ueber_linie_ist_kein_bruch(self, zaehler, nenner):
+        oben = self.woerter(zaehler, 108.0)
+        unten = self.woerter(nenner, 92.0, folge=50)
+        assert fs._bruch(self.strich_ueber(oben, unten), oben + unten) is None
+
     def test_tabellenkopf_ueber_linie_ist_kein_bruch(self):
         kopf = [teil("A", 50, 108.0), teil("B", 90, 108.0), teil("C", 130, 108.0)]
         werte = [teil("1", 50, 92.0), teil("2", 90, 92.0), teil("3", 130, 92.0)]
@@ -178,3 +217,40 @@ class TestIndexLage:
         komma = fs.Teil([9], ",", teile[-1].r, teile[-1].r + 2, 93.0, 96.0, 97.5, K, folge=9)
         teile += [komma, teil("1", komma.r, 97.5, K, folge=10), teil("2", komma.r + 4, 97.5, K, folge=11)]
         assert fs.setzen(teile, True) == "s_{ir,12}"
+
+
+class TestFormelzeileNachTrennung:
+    """Regression: PDFium haengt manchmal eine Formelzeile ohne Zeilenwechsel an eine getrennte Zeile davor
+    ("er" + Trennmarke + "Wert = a/b"); der Formelsatz setzt die Formelzeile neu. Beginnt sie mit einem Wort, wurde
+    die Trennung spaeter mit diesem Wort verbunden ("erWert"). Jetzt kommt sie als eigener Absatz."""
+
+    @staticmethod
+    def ersatz(monkeypatch, marke, wort="Wert"):
+        davor = [teil("e", 10, 140.0, folge=0), teil("r", 15.5, 140.0, folge=1), teil(marke, 21, 140.0, folge=2)]
+        formel = TestBruch.woerter(wort + " =", 100.0, folge=3, x=50.0)
+        x, n = formel[-1].r + 4, 3 + len(formel)                     # Bruch a/b rechts hinter "... ="
+        zaehler = [teil("a", x, 108.0, folge=n)]
+        nenner = [teil("b", x, 92.0, folge=n + 1)]
+        alle = davor + formel + zaehler + nenner
+        monkeypatch.setattr(fs, "zeichen", lambda *a, **k: [fs.Teil(list(t.indizes), t.text, t.l, t.r, t.b, t.t,
+                                                                     t.y, t.g, folge=t.folge, leer_davor=t.leer_davor)
+                                                              for t in alle])
+        ergebnis, _ = fs.ersatz(None, None, striche=[(104.0, x - 1, x + 6.5)])
+        return ergebnis[3]
+
+    @pytest.mark.parametrize("marke", [fs.platzhalter(2, 2), "￾", "-", "­"])
+    def test_formelzeile_nach_trennung_eigener_absatz(self, monkeypatch, marke):
+        text = self.ersatz(monkeypatch, marke)
+        assert text.startswith(f"\r\n{fs.ABSATZ}\r\n") and r"\frac{a}{b}" in text
+
+    def test_sonst_bleibt_sie_im_fluss(self, monkeypatch):
+        text = self.ersatz(monkeypatch, "s")
+        assert text.startswith("Wert") and r"\frac{a}{b}" in text
+
+    def test_fortsetzung_der_silbe_bleibt_im_fluss(self, monkeypatch):
+        """Beginnt die Zeile klein, geht dort das getrennte Wort weiter ("er" + "wert = a/b")."""
+        text = self.ersatz(monkeypatch, "￾", wort="wert")
+        assert text.startswith("wert") and r"\frac{a}{b}" in text
+        # Silbe aus Buchstaben der Markierung UNSICHER: "sche Werte" darf nicht als "Werte" gelten
+        text = self.ersatz(monkeypatch, "￾", wort="sche Werte")
+        assert text.startswith("sche Werte")

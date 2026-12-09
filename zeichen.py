@@ -40,7 +40,8 @@ _VERDACHT = re.compile(
     r"|[\uf020-\uf0ff\uf8e5-\uf8ff]"            # Symbol/Wingdings im privaten Unicodebereich
     r"|[^\W\d_][‰¸ˆ]|[‰¸ˆ][^\W\d_]"              # Mac-Roman statt Windows-1252
     r"|[^\W\d_][¨´`ˇ˜˚˘˙˝¯]|[¨´`ˇ˜˚˘˙˝¯][^\W\d_]"  # Akzent als eigene Glyphe neben/ueber einem Buchstaben
-    r"|[^\W\d_] ¨|¨ [^\W\d_]")                     # Trema hinter dem Wort (Formelsatz mit MathTime: "Fullh ¨ ohe")
+    r"|[^\W\d_] ¨|¨ [^\W\d_]"                      # Trema hinter dem Wort (Formelsatz mit MathTime: "Fullh ¨ ohe")
+    r"|\d ¨(?=\s|$)")                              # ... oder hinter der Seitenzahl im Inhaltsverzeichnis
 
 
 MIN_DOPPELTE_ZEILEN = 3        # so viele laengere Zeilen muessen doppelt vorkommen, damit eine Seite geprueft wird
@@ -125,6 +126,7 @@ MATHESCHRIFT = re.compile(r"CMMI|CMSY|CMEX|MTMI|MTSY|MTEX|MathTime|Math|esint|Sy
 UMLAUT_FENSTER = 40
 UMLAUT_MIN_WORT = 3
 UMLAUT_BASIS = set("aouAOU")
+FUELLPUNKTE = re.compile(r"(?:\. ?){4,}|…")      # Inhaltsverzeichnis (wie pdf2md.PUNKTFUEHRER)
 MIN_BEWEIS = 5            # so oft muss ein Beweiszeichen mitten in einem Wort stehen ...
 MIN_WOERTER = 3             # ... und zwar in so vielen verschiedenen Woertern ("f¸r", "Europ‰ische", "m¸ssen")
 
@@ -337,7 +339,7 @@ class Korrektur:
         if akzent is None:
             return None
         mitte = (akzent[0] + akzent[1]) / 2
-        for j in range(max(0, k - UMLAUT_FENSTER), min(len(codes), k + UMLAUT_FENSTER + 1)):
+        for j in range(self._umlaut_von(codes, k), min(len(codes), k + UMLAUT_FENSTER + 1)):
             if j == k or chr(codes[j]) not in UMLAUT_BASIS:
                 continue
             r = self._kasten(tp, j)
@@ -354,6 +356,20 @@ class Korrektur:
             if b - a + 1 >= UMLAUT_MIN_WORT and not MATHESCHRIFT.search(self._schrift(tp, j)):
                 return j
         return None
+
+    @staticmethod
+    def _umlaut_von(codes: list[int], k: int) -> int:
+        """Ab hier sucht _umlaut_im_wort den Vokal unter dem Trema k: UMLAUT_FENSTER Zeichen davor. Im
+        Inhaltsverzeichnis einer LaTeX-Schrift steht das Trema ganz hinten, hinter Fuellpunkten und Seitenzahl
+        ("Prufung . . . . 12 ¨", gemessen an einem Lehrbuch); stehen zwischen Zeilenanfang und Trema Fuellpunkte,
+        gilt deshalb die ganze Zeile des Zeichenstroms."""
+        von = max(0, k - UMLAUT_FENSTER)
+        anfang = k
+        while anfang > 0 and codes[anfang - 1] not in (10, 13):
+            anfang -= 1
+        if anfang < von and FUELLPUNKTE.search(_als_text(codes[anfang:k])):
+            return anfang
+        return von
 
     def _leer_um_akzent(self, tp, codes: list[int], k: int) -> list[int]:
         """Von PDFium erzeugte Leerzeichen um ein weggefallenes Trema ("Fullh ¨ ohe"): weg, wenn die Zeichen links und
