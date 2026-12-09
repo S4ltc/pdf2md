@@ -102,6 +102,24 @@ class TestBruch:
         unten = self.woerter("Beispielstoff", 92.0, folge=50)
         assert fs._bruch(self.strich_ueber(oben, unten), oben + unten) is None
 
+    def wortbruch_mit(self, daneben):
+        """"Nutzwert = abgegebene Menge / aufgenommene Menge" (mittig) und weitere Teile auf derselben Hoehe."""
+        prefix = self.woerter("Nutzwert =", 100.0, folge=0, x=10.0)
+        oben = self.woerter("abgegebene Menge", 108.0, folge=20, x=72.0)
+        unten = self.woerter("aufgenommene Menge", 92.0, folge=40, x=66.5)
+        strich = self.strich_ueber(oben, unten)
+        return fs._bruch(strich, prefix + oben + unten + daneben)
+
+    def test_wortbruch_mit_praefix_und_gleichungsnummer(self):
+        stueck = self.wortbruch_mit(self.woerter("(2.58)", 100.0, folge=60, x=250.0))
+        assert stueck is not None and stueck.text == r"\frac{abgegebene Menge}{aufgenommene Menge}"
+
+    def test_wortbruch_neben_textspalte_ist_kein_bruch(self):
+        """Regression: Steht auf derselben Hoehe Text einer zweiten Spalte, setzte der Formelsatz dessen Zeile mit in
+        die Formelzeile ("Verbrennen $im Mo$ Nutzwert $= \\frac{...}{...}$ tor in ..."). Dann bleibt es wie vorher."""
+        spalte = self.woerter("durch Verbrennen im Mo-", 108.0, folge=60, x=200.0)
+        assert self.wortbruch_mit(spalte) is None
+
     @pytest.mark.parametrize("zaehler, nenner", [
         ("Die Werte gelten nur hier.", "Weiter im Text"),           # Satzzeichen eines Satzes
         ("Tabelle 5.6 (Fortsetzung)", "Werkstoff Dicke"),            # Tabellenkopf ueber einer Linie

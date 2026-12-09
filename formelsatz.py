@@ -429,6 +429,33 @@ def _mitte(teile: list[Teil]) -> float:
     return (min(t.l for t in teile) + max(t.r for t in teile)) / 2
 
 
+NUR_NUMMER = re.compile(r"(?:Gl\.\s*)?\(?\d+(?:[.,]\d+)*[a-z]?\)?[.,;]?")
+
+
+def _allein_auf_hoehe(bruch: list[Teil], teile: list[Teil], l: float, r: float, g: float) -> bool:
+    """Steht neben einem Bruch aus Woertern auf seiner Hoehe nur, was zu ihm gehoert: ein Praefix ("Nutzwert =") und
+    Teile ohne grosse Luecke (MAX_LUECKE_BRUCH), dazu hoechstens eine Gleichungsnummer ("(2.58)", "Gl. 3.85")? Text einer
+    zweiten Spalte daneben wuerde der Formelsatz sonst mit in die Formelzeile setzen (Fliesstext zerrissen)."""
+    unten, oben = min(t.b for t in bruch), max(t.t for t in bruch)
+    ids = set(map(id, bruch))
+    rest = [t for t in teile if id(t) not in ids and unten <= (t.b + t.t) / 2 <= oben]
+    weiter = True
+    while weiter:                                   # Praefix/Suffix ohne grosse Luecke gehoert dazu
+        weiter = False
+        for t in list(rest):
+            if t.r >= l - MAX_LUECKE_BRUCH * g and t.l <= r + MAX_LUECKE_BRUCH * g:
+                l, r = min(l, t.l), max(r, t.r)
+                rest.remove(t)
+                weiter = True
+    gruppen: list[list[Teil]] = []                  # uebrige Teile, nach Grundlinie und Luecke gruppiert
+    for t in sorted(rest, key=lambda t: (round(t.y), t.l)):
+        if gruppen and abs(gruppen[-1][-1].y - t.y) <= 0.3 * g and t.l - gruppen[-1][-1].r <= MAX_LUECKE_BRUCH * g:
+            gruppen[-1].append(t)
+        else:
+            gruppen.append([t])
+    return all(NUR_NUMMER.fullmatch("".join(t.text for t in gr)) for gr in gruppen)
+
+
 def _kompakt(teile: list[Teil]) -> bool:
     """Zaehler und Nenner sind kurz und dicht gesetzt; Tabellenkoepfe ueber einer Linie haben Spaltenluecken."""
     zeilen = _zeilen(teile)
@@ -474,7 +501,8 @@ def _bruch(b: tuple[float, float, float], teile: list[Teil]) -> Teil | None:
     # mittig uebereinander wie im Formelsatz (Tabellenkopf ueber Zeile und Beschriftungen stehen linksbuendig)
     if len(re.findall(r"(?<![\\\w])[^\W\d_]{4,}", zaehler + " " + nenner)) >= 3 and not (
             len(_zeilen(oben)) == 1 == len(_zeilen(unten)) and WORTBRUCH.fullmatch(zaehler)
-            and WORTBRUCH.fullmatch(nenner) and abs(_mitte(oben) - _mitte(unten)) <= WORTBRUCH_VERSATZ * g):
+            and WORTBRUCH.fullmatch(nenner) and abs(_mitte(oben) - _mitte(unten)) <= WORTBRUCH_VERSATZ * g
+            and _allein_auf_hoehe(oben + unten, teile, l, r, g)):
         return None
     alle = oben + unten
     return Teil(sorted(k for t in alle for k in t.indizes), rf"\frac{{{zaehler}}}{{{nenner}}}", l, r,
