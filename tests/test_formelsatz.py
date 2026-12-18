@@ -265,6 +265,22 @@ class TestFormelzeileNachTrennung:
         text = self.ersatz(monkeypatch, "s")
         assert text.startswith("Wert") and r"\frac{a}{b}" in text
 
+    @pytest.mark.parametrize("wort", ["eine", "sie", "mit"])        # "mit": t steht nicht in der Markierung
+    def test_zeile_mit_wort_aus_buchstaben_der_markierung_bleibt_im_fluss(self, monkeypatch, wort):
+        """Regression: die Pruefung auf "abgesetzte Formel" nahm text.lstrip(UNSICHER); lstrip entfernt jedes Zeichen
+        der Markierung, nicht das Praefix. "eine $= ...$" galt so als Zeile, die mit "$" beginnt, und bekam einen
+        eigenen Absatz mitten im Satz."""
+        text = self.ersatz(monkeypatch, "s", wort=wort)
+        assert text.startswith(wort) and r"\frac{a}{b}" in text
+
+    @pytest.mark.parametrize("wort", ["sin", "cos", "tan", "cosh", "arcsin", "ln"])
+    def test_zeile_mit_funktion_vorn_ist_abgesetzt(self, monkeypatch, wort):
+        """"sin $α = a/b$" ist eine abgesetzte Formel, obwohl sie nicht mit "$" beginnt. Bis 2026-12 hielt das
+        lstrip-Versehen solche Zeilen zufaellig fuer abgesetzt (s, i, n, c, o, h stehen in der Markierung), "tan" nie;
+        ohne Regel klebte der Fliesstext danach an der Formel (gemessen 64 Zeilen in 31 Buechern)."""
+        text = self.ersatz(monkeypatch, "s", wort=wort)
+        assert text.startswith(f"\r\n{fs.ABSATZ}\r\n") and wort in text and r"\frac{a}{b}" in text   # "ln" kommt als $ln …$
+
     def test_fortsetzung_der_silbe_bleibt_im_fluss(self, monkeypatch):
         """Beginnt die Zeile klein, geht dort das getrennte Wort weiter ("er" + "wert = a/b")."""
         text = self.ersatz(monkeypatch, "￾", wort="wert")

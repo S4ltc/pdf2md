@@ -24,6 +24,8 @@ from dataclasses import dataclass, field
 import pypdfium2.raw as raw
 
 UNSICHER = "⚠[Formel unsicher] "
+# Formelzeile, die mit einer Funktion beginnt ("sin $α = …$", "cos$^{2}$ $α …$"): abgesetzt wie eine Zeile mit "$" vorn
+FUNKTION_VORN = re.compile(r"(?:(?:arc)?(?:sin|cos|tan|cot)h?|ln|lg|log|exp)(?:\$\^\{[^}$]*\}\$)?[ \t]*\$")
 ABSATZ = "\ue001"       # wie lesefolge.SPALTENBRUCH / tabellen.MARKER: pdf2md macht daraus eine Leerzeile
 KLEINER = 0.85          # so viel kleiner (relativ zur Zeilenschrift) muss ein Index/Exponent sein
 HOCH = 0.15             # Grundlinie so weit (x Schriftgroesse) ueber der Zeile: hochgestellt
@@ -659,7 +661,8 @@ def ersatz(seite, tp, korrektur: dict[int, str] | None = None, striche: list | N
         erster = min(zeile, key=lambda t: t.folge)
         for k in alle_k:
             ergebnis[k] = ""
-        if text.lstrip(UNSICHER).startswith("$") or (text.removeprefix(UNSICHER)[:1].isupper()
+        ohne = text.removeprefix(UNSICHER)
+        if ohne.startswith("$") or FUNKTION_VORN.match(ohne) or (ohne[:1].isupper()
                                                       and _nach_trennung(im_strom, erster, belegt | set(alle_k))):
             # abgesetzte Formel: eigener Absatz (wie bei Tabellen), sonst klebt sie am Fliesstext davor
             ergebnis[erster.indizes[0]] = f"\r\n{ABSATZ}\r\n{text}\r\n{ABSATZ}\r\n"
