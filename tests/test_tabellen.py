@@ -433,3 +433,35 @@ class TestNurWaagerecht:
             t = tabellen_[0]
             t.zellen = {n: list(satz) for n in set(t.bereich.values())}
             assert not tabellen.echt(t, 0)
+
+
+class TestMarkierungInTabellen:
+    """Regression: "⚠[Formel unsicher] " vor einer Tabellenzeile machte aus der Kopfzeile keine Tabelle mehr (GFM
+    verlangt dort gleich viele Zellen wie in der Trennzeile) und verschob in Datenzeilen die Spalten. Die Markierung
+    gehoert in die erste Zelle."""
+
+    def test_kopfzeile_mit_unsicherer_formel_bleibt_tabelle(self):
+        text = "| Größe $a = \\frac{1}{x�}$ | Einheit |\n|---|---|\n| Länge | m |"
+        zeilen = p._unsichere_formeln_markieren(text).split("\n")
+        assert zeilen[0] == "| ⚠[Formel unsicher] Größe $a = \\frac{1}{x�}$ | Einheit |"
+        assert zeilen[1:] == ["|---|---|", "| Länge | m |"]
+
+    def test_datenzeile_und_vorhandene_markierung_vor_dem_strich(self):
+        """Auch eine schon vom Formelsatz vorangestellte Markierung kommt in die erste Zelle."""
+        text = ("| A | B |\n|---|---|\n| $x�$ | 1 |\n⚠[Formel unsicher] | $y = \\frac{a}{b}$ | 2 |\n"
+                "⚠[Formel unsicher] |  | leer |")
+        zeilen = p._unsichere_formeln_markieren(text).split("\n")
+        assert zeilen[2] == "| ⚠[Formel unsicher] $x�$ | 1 |"
+        assert zeilen[3] == "| ⚠[Formel unsicher] $y = \\frac{a}{b}$ | 2 |"
+        assert zeilen[4] == "| ⚠[Formel unsicher] | leer |"
+
+    def test_betrag_am_zeilenanfang_ist_keine_tabelle(self):
+        """"|a| = ..." ausserhalb einer Tabelle: Markierung bleibt vor der Zeile."""
+        text = "Text davor.\n⚠[Formel unsicher] |a| = $\\sqrt{x�}$ |b|\nText danach."
+        assert p._unsichere_formeln_markieren(text) == text
+
+    def test_fliesstext_bleibt_wie_bisher(self):
+        text = "Es gilt $a = x�$ hier."
+        assert p._unsichere_formeln_markieren(text) == "⚠[Formel unsicher] Es gilt $a = x�$ hier."
+        assert tabellen.zaehlen("<!-- Seite 1 (PDF 1) -->\n" + p._unsichere_formeln_markieren(
+            "| $a�$ | B |\n|---|---|\n| 1 | 2 |")) == 1

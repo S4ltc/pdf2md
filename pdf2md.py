@@ -721,13 +721,26 @@ FORMELSTUECK = re.compile(r"\$[^$\n]+\$")
 
 def _unsichere_formeln_markieren(text: str) -> str:
     """Eine LaTeX-Formel ($...$, formelsatz.py) mit unlesbarem Zeichen ist unsicher: Markierung vor die Zeile, damit
-    sie beim Lesen und Zitieren auffaellt (formelsatz.UNSICHER)."""
-    if "$" not in text or "�" not in text or formelsatz is None:
+    sie beim Lesen und Zitieren auffaellt (formelsatz.UNSICHER). In einer Tabellenzeile kommt sie in die erste Zelle,
+    davor zerstoerte sie die Tabelle (Kopfzeile keine Tabelle mehr, Spalten verschoben); das gilt auch fuer eine
+    Markierung, die der Formelsatz schon vor die Zeile gesetzt hat."""
+    if formelsatz is None or ("|" not in text and ("$" not in text or "�" not in text)):
         return text
+    marke = formelsatz.UNSICHER
     zeilen = text.split("\n")
     for i, z in enumerate(zeilen):
-        if not z.startswith(formelsatz.UNSICHER) and any("�" in m.group(0) for m in FORMELSTUECK.finditer(z)):
-            zeilen[i] = formelsatz.UNSICHER + z
+        markiert = z.startswith(marke)
+        rest = z.removeprefix(marke)
+        if not markiert and any("�" in m.group(0) for m in FORMELSTUECK.finditer(z)):
+            markiert = True
+        if not markiert:
+            continue
+        # Tabellenzeile nur, wenn auch eine Nachbarzeile mit "|" beginnt ("|a| = ..." ist ein Betrag)
+        nachbarn = [zeilen[k].removeprefix(marke) for k in (i - 1, i + 1) if 0 <= k < len(zeilen)]
+        if rest.startswith("|") and any(n.startswith("|") for n in nachbarn):
+            zeilen[i] = f"| {marke.rstrip()} {rest[1:].lstrip(' ')}"
+        else:
+            zeilen[i] = marke + rest
     return "\n".join(zeilen)
 
 
